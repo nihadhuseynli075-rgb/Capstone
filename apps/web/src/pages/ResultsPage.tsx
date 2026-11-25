@@ -19,6 +19,7 @@ import {
 } from "../services/testsApi";
 import { MathText } from "../components/MathText";
 import { PromptText } from "../components/PromptText";
+import { AskAi } from "../features/studentTests/AskAi";
 import { ReportQuestion } from "../features/studentTests/ReportQuestion";
 
 /**
@@ -34,6 +35,8 @@ const STILL_SAVING_RETRY_MS = 2000;
 
 interface ResultView {
   attemptId: string;
+  /** Whether a mistake can be explained by ChatGPT: only where the API has it set up. */
+  aiExplain: boolean;
   subjectId: string | null;
   score: number;
   totalMarks: number;
@@ -171,6 +174,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
             setStillSaving(false);
             setView({
               attemptId: attempt.attemptId,
+              aiExplain: attempt.aiExplain ?? false,
               subjectId: attempt.settings.subjectId,
               score: attempt.score,
               totalMarks: attempt.totalMarks,
@@ -231,6 +235,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
 
     setView({
       attemptId: stored.attemptId,
+      aiExplain: stored.aiExplain === true,
       subjectId: stored.subjectId ?? null,
       score: stored.score,
       totalMarks: stored.totalMarks,
@@ -410,6 +415,9 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
           </label>
         </div>
 
+        {/* Said before anything is sent, not after. */}
+        {view.aiExplain && mistakeCount > 0 && <p className="ask-ai-note">{t("ai.hint")}</p>}
+
         <ol className="review-list">
           {visibleReviews.map(({ review, number }) => (
             <li key={review.questionId} className={`review ${verdictOf(review).tone}`}>
@@ -483,6 +491,15 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
                   <strong>{t("results.why")} </strong>
                   <MathText text={review.explanation} />
                 </p>
+              )}
+
+              {view.aiExplain && isMistake(review) && typeof review.position === "number" && (
+                <AskAi
+                  attemptId={view.attemptId}
+                  position={review.position}
+                  number={number}
+                  subjectId={review.subjectId}
+                />
               )}
 
               {/* A review from an API older than reporting has no position, and cannot be reported. */}

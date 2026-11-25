@@ -14,6 +14,11 @@ function optional(name: string): string | undefined {
   return value && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+/** A whole number above zero, or undefined for anything else. */
+function positiveInteger(value: string | undefined): number | undefined {
+  return value !== undefined && /^[1-9]\d{0,6}$/.test(value) ? Number(value) : undefined;
+}
+
 const isProduction = process.env.NODE_ENV === "production";
 
 /**
@@ -71,6 +76,25 @@ export const env = {
   /** Where the Gemini API lives. Only changed by the smoke test, to point at a stand-in. */
   geminiBaseUrl: optional("GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com",
   /**
+   * Key for ChatGPT (OpenAI), which explains mistakes, writes draft questions
+   * and, when set, marks written answers in place of Gemini.
+   *
+   * Without it those two are simply not offered.
+   */
+  openaiApiKey: optional("OPENAI_API_KEY"),
+  /**
+   * Which OpenAI model. The default was the cheapest current one that reads
+   * pictures and gives structured output when this was written (25 Nov 2026).
+   */
+  openaiModel: optional("OPENAI_MODEL") ?? "gpt-6-luna",
+  /** Where the OpenAI API lives. Only changed by the smoke test, to point at a stand-in. */
+  openaiBaseUrl: optional("OPENAI_BASE_URL") ?? "https://api.openai.com",
+  /**
+   * The most explanations asked for in a day, by everyone together: the
+   * ceiling on what students can spend. Only a whole number above zero counts.
+   */
+  aiDailyExplanations: positiveInteger(optional("AI_DAILY_EXPLANATIONS")) ?? 300,
+  /**
    * How many proxies sit in front of the API, for Express's "trust proxy".
    *
    * The test generator's limit and the admin login limiter count requests per
@@ -82,7 +106,10 @@ export const env = {
   trustProxyHops: Math.max(0, Math.trunc(Number(optional("TRUST_PROXY") ?? 0)) || 0)
 };
 
-export const writtenMarkingEnabled = Boolean(env.geminiApiKey);
+export const writtenMarkingEnabled = Boolean(env.openaiApiKey || env.geminiApiKey);
+
+/** Whether ChatGPT is set up: explaining mistakes, and writing questions. */
+export const aiEnabled = Boolean(env.openaiApiKey);
 
 export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseServiceRoleKey);
 

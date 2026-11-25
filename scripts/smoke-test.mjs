@@ -1722,6 +1722,47 @@ async function main() {
     `${presetWithDifficulty.status} ${unknownDifficulty.status}`
   );
 
+  // A preset takes easier questions too (25 Nov 2026). The topic has two hard
+  // and two easy questions, and no medium one.
+  const presetAt = (difficultyMode) =>
+    generateMock({ subjectId: "math", topicIds: [difficultyTopic], difficultyMode });
+  const levelsOf = (paper) => (paper.body.test?.questions ?? []).map((question) => question.difficulty).sort().join(",");
+  const [presetEasy, presetMedium, presetHard] = await Promise.all([presetAt("easy"), presetAt("medium"), presetAt("hard")]);
+  check("an Easy test is easy questions only", levelsOf(presetEasy) === "easy,easy", levelsOf(presetEasy));
+  check("a Medium test takes easy questions, and never hard ones", levelsOf(presetMedium) === "easy,easy", levelsOf(presetMedium));
+  check("a Hard test takes every level", levelsOf(presetHard) === "easy,easy,hard,hard", levelsOf(presetHard));
+
+  section("Pausing a timed custom test");
+  const pauseOn = (id, action, key = studentKey) =>
+    call(`/api/tests/${id}/${action}`, { method: "POST", body: { studentKey: key } });
+  const pausable = customMixed.body.test;
+  const running = await pauseOn(pausable.id, "resume");
+  check(
+    "continuing a test that is not paused changes nothing",
+    running.status === 200 && running.body.paused === false && running.body.pausedSeconds === 0,
+    `${running.status} ${JSON.stringify(running.body)}`
+  );
+  const pausedOnce = await pauseOn(pausable.id, "pause");
+  check("a timed custom test can be paused", pausedOnce.status === 200 && pausedOnce.body.paused === true, JSON.stringify(pausedOnce.body));
+  const pausedTwice = await pauseOn(pausable.id, "pause");
+  check("pausing again says the same", pausedTwice.status === 200 && pausedTwice.body.paused === true, JSON.stringify(pausedTwice.body));
+  const otherPause = await pauseOn(pausable.id, "resume", `${studentKey}-other`);
+  check("another student cannot start it again", otherPause.status === 403, `got ${otherPause.status}`);
+  const continued = await pauseOn(pausable.id, "resume");
+  check(
+    "and it can be continued, with the pause counted",
+    continued.status === 200 && continued.body.paused === false && continued.body.pausedSeconds >= 1,
+    JSON.stringify(continued.body)
+  );
+  const presetPause = await pauseOn(presetHard.body.test.id, "pause");
+  check(
+    "a preset test cannot be paused",
+    presetPause.status === 409 && presetPause.body.code === "not-pausable",
+    `${presetPause.status} ${JSON.stringify(presetPause.body)}`
+  );
+  const untimedPause = await pauseOn(ruMock.body.test.id, "pause");
+  check("nor can a test that is handed in", untimedPause.status === 409, `got ${untimedPause.status}`);
+
   section("Reporting a question");
   // The paper from "Generating a test", handed in under "Marking". A bank
   // question, so this works the same with or without Supabase.

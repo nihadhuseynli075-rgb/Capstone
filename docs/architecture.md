@@ -104,6 +104,11 @@ count and a timer. Custom means the student sets the count and the timer
 themselves, and can turn the timer off. Offering difficulty *and* separate count
 and timer controls would have been three ways to say the same thing.
 
+**A preset mixes in easier questions.** Medium takes easy questions and Hard all
+three levels, the test's own level first (`difficultyMix`, `takeMixed`). Drawing
+only its own level, a Hard test of a bank with two hard questions was two
+questions long (Nihad's testers, 25 Nov 2026).
+
 **Custom tests can keep to one difficulty.** Custom mode also has a
 "question difficulty" choice: Mixed (every difficulty, as before) or Easy,
 Medium or Hard. It only narrows which questions are drawn; the count and the

@@ -10,6 +10,8 @@ export interface QuestionFilter {
   subjectId?: string;
   topicIds?: string[];
   difficulty?: Difficulty;
+  /** Any of these levels. A test draws from several (see levelsDrawn); the admin list filters by one. */
+  difficulties?: readonly Difficulty[];
   search?: string;
   /**
    * Leave out questions that are not ready: anything a student could be given.
@@ -116,6 +118,7 @@ function matchesFilter(question: BankQuestion, filter: QuestionFilter): boolean 
   if (filter.subjectId && question.subjectId !== filter.subjectId) return false;
   if (filter.topicIds?.length && !filter.topicIds.includes(question.topicId)) return false;
   if (filter.difficulty && question.difficulty !== filter.difficulty) return false;
+  if (filter.difficulties && !filter.difficulties.includes(question.difficulty)) return false;
   if (filter.readyOnly && question.status !== "ready") return false;
   if (filter.excludeTypes?.includes(question.type)) return false;
   if (filter.search && !containsText(question.prompt, filter.search)) return false;
@@ -203,6 +206,7 @@ export async function listQuestions(filter: QuestionFilter = {}): Promise<BankQu
 
     if (filter.subjectId) query = query.eq("subject_id", filter.subjectId);
     if (filter.difficulty) query = query.eq("difficulty", filter.difficulty);
+    if (filter.difficulties) query = query.in("difficulty", [...filter.difficulties]);
     if (filter.topicIds?.length) query = query.in("topic_id", filter.topicIds);
     // Literal text, like the memory branch: "%" and "_" are escaped rather
     // than left to match anything, and "*" is checked below (see containsPattern).

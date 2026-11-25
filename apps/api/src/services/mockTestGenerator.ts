@@ -1,5 +1,13 @@
-import type { BankQuestion, ExamPassage, ExamQuestion, SiteLanguage, TestSettings } from "@grade9/shared";
-import { fullMockSector, subjectName, subjectsCovered, topicName } from "@grade9/shared";
+import type { BankQuestion, Difficulty, ExamPassage, ExamQuestion, SiteLanguage, TestSettings } from "@grade9/shared";
+import {
+  difficultiesHardestFirst,
+  difficultyMix,
+  fullMockSector,
+  levelsDrawn,
+  subjectName,
+  subjectsCovered,
+  topicName
+} from "@grade9/shared";
 import { writtenMarkingEnabled } from "../lib/env";
 import type { AttemptQuestion } from "../repositories/attemptRepository";
 import { examPassages } from "../repositories/passageRepository";
@@ -77,6 +85,68 @@ export function takeFromUnits(units: BankQuestion[][], count: number): BankQuest
 }
 
 /**
+ * The level a unit counts as: its hardest question's. A passage is kept
+ * together, so one with easy and hard questions on it has to count as one.
+ */
+function unitLevel(unit: BankQuestion[]): Difficulty {
+  return difficultiesHardestFirst.find((level) => unit.some((question) => question.difficulty === level)) ?? "easy";
+}
+
+/**
+ * How many of `count` questions each level is meant to fill, going by
+ * difficultyMix. What rounding down leaves over goes to the test's own level.
+ */
+export function mixTargets(mode: Difficulty, count: number): Record<Difficulty, number> {
+  const targets: Record<Difficulty, number> = { easy: 0, medium: 0, hard: 0 };
+  for (const level of difficultiesHardestFirst) {
+    // The small addition is for shares like 0.3 that a computer cannot hold
+    // exactly: 10 x 0.3 must be 3, never 2.
+    targets[level] = Math.floor(count * (difficultyMix[mode][level] ?? 0) + 1e-9);
+  }
+  targets[mode] += count - targets.easy - targets.medium - targets.hard;
+  return targets;
+}
+
+/**
+ * The questions of a preset test: each level's share (see difficultyMix) from
+ * that level's units, then whatever is still missing from the hardest level
+ * with any left. So a Hard test takes every hard question it can use before
+ * it fills up with easier ones, and is only short when all three levels
+ * together cannot fill it.
+ *
+ * A passage cut short by one level's share is finished off before another
+ * unit is started, so its questions still come together and in order. The
+ * units are shuffled at the end: in the order they were picked, a paper would
+ * run from its hardest question to its easiest.
+ */
+export function takeMixed(units: BankQuestion[][], count: number, mode: Difficulty): BankQuestion[] {
+  const taken = new Map<BankQuestion[], number>();
+  let left = count;
+
+  /** Takes up to `most` questions from these units, a partly taken unit first. */
+  const takeFrom = (from: BankQuestion[][], most: number) => {
+    let room = Math.min(most, left);
+    const partlyTakenFirst = [...from].sort((a, b) => Number(taken.has(b)) - Number(taken.has(a)));
+    for (const unit of partlyTakenFirst) {
+      if (room === 0) break;
+      const already = taken.get(unit) ?? 0;
+      const more = Math.min(room, unit.length - already);
+      if (more === 0) continue;
+      taken.set(unit, already + more);
+      room -= more;
+      left -= more;
+    }
+  };
+
+  const byLevel = (level: Difficulty) => units.filter((unit) => unitLevel(unit) === level);
+  const targets = mixTargets(mode, count);
+  for (const level of difficultiesHardestFirst) takeFrom(byLevel(level), targets[level]);
+  for (const level of difficultiesHardestFirst) takeFrom(byLevel(level), left);
+
+  return shuffle([...taken]).flatMap(([unit, number]) => unit.slice(0, number));
+}
+
+/**
  * How many questions each subject gives a paper of `count`, given how many
  * each can supply: as even a share as the bank allows. The share one subject
  * cannot fill goes to the others, so a full mock is short only when the bank
@@ -108,8 +178,9 @@ export function shareQuestions(count: number, available: number[]): number[] {
 /**
  * Draws a test out of the question bank.
  *
- * Picking a named difficulty restricts the pool to that difficulty. Custom mode
- * draws from every difficulty, unless the student chose one for it
+ * A named difficulty draws mostly its own level and fills up with easier ones:
+ * Medium takes easy questions too, and Hard all three (see takeMixed). Custom
+ * mode draws from every difficulty, unless the student chose one for it
  * (`customDifficulty`), when it keeps to that one.
  *
  * A full mock (see fullMockId) draws from each of its three subjects in turn,
@@ -126,12 +197,8 @@ export async function generateMockTest(
   settings: TestSettings,
   language?: SiteLanguage
 ): Promise<GeneratedTest> {
-  const difficulty =
-    settings.difficultyMode === "custom"
-      ? settings.customDifficulty === undefined || settings.customDifficulty === "mixed"
-        ? undefined
-        : settings.customDifficulty
-      : settings.difficultyMode;
+  const mode = settings.difficultyMode;
+  const difficulties = levelsDrawn(mode, settings.customDifficulty);
 
   const sector = fullMockSector(settings.subjectId);
   const subjectIds = subjectsCovered(settings.subjectId);
@@ -143,7 +210,7 @@ export async function generateMockTest(
           subjectId,
           // A full mock covers every topic; only a single subject is narrowed.
           topicIds: !sector && settings.topicIds.length > 0 ? settings.topicIds : undefined,
-          difficulty,
+          difficulties,
           // A draft has no options or answer yet, and an image-pending one is missing
           // the diagram it is about.
           readyOnly: true,
@@ -161,7 +228,9 @@ export async function generateMockTest(
   );
 
   const picked = pools
-    .flatMap((units, index) => takeFromUnits(units, shares[index]))
+    .flatMap((units, index) =>
+      mode === "custom" ? takeFromUnits(units, shares[index]) : takeMixed(units, shares[index], mode)
+    )
     .map((question) => localizeQuestion(question, language));
 
   const passages = await examPassages(picked.flatMap((question) => (question.passageId ? [question.passageId] : [])));

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BankQuestion, Passage, QuestionDraft, QuestionStatus } from "@grade9/shared";
 import { markLimits } from "@grade9/shared";
+import { AdminAiQuestions } from "../components/AdminAiQuestions";
 import { AdminPassages } from "../components/AdminPassages";
 import { AdminQuestionList } from "../components/AdminQuestionList";
 import { AdminReports } from "../components/AdminReports";
@@ -26,7 +27,7 @@ import { fetchPassages } from "../services/passagesApi";
 const CSV_TEMPLATE =
   "subject,topic,difficulty,type,question,option_a,option_b,option_c,option_d,option_e,correct_answer,marks,explanation,paper_year,source";
 
-type Tab = "add" | "list" | "passages" | "import" | "reports";
+type Tab = "add" | "list" | "passages" | "import" | "ai" | "reports";
 
 /** The dashboard's tabs, in the order they are shown and stepped through. */
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -34,6 +35,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "list", label: "All questions" },
   { id: "passages", label: "Passages" },
   { id: "import", label: "Bulk import" },
+  { id: "ai", label: "Write with AI" },
   // Beside Bulk import, as agreed with Nihad on 18 Nov 2026.
   { id: "reports", label: "Reported questions" }
 ];
@@ -163,6 +165,11 @@ export function AdminPage() {
   const [bank, setBank] = useState<{ total: number; written: number } | null>(null);
   const [storageMode, setStorageMode] = useState<string>("");
   const [writtenMarking, setWrittenMarking] = useState(true);
+  // The ChatGPT model that writes questions, or null when none is set up.
+  const [aiModel, setAiModel] = useState<string | null>(null);
+  // What it has written since the dashboard was opened. Kept here, so it is
+  // still listed after one of them has been opened in the form.
+  const [aiWritten, setAiWritten] = useState<BankQuestion[]>([]);
   const [usingDefaultPassword, setUsingDefaultPassword] = useState(false);
 
   const [subjectFilter, setSubjectFilter] = useState("");
@@ -215,6 +222,8 @@ export function AdminPage() {
 
   // Where the list was scrolled to when Edit was pressed, to go back to.
   const listScrollRef = useRef(0);
+  // The tab Edit was pressed on, the one to go back to.
+  const listTabRef = useRef<Tab>("list");
   const formPanelRef = useRef<HTMLElement>(null);
   const [carryOver, setCarryOver] = useState<QuestionCarryOver | null>(null);
 
@@ -312,6 +321,7 @@ export function AdminPage() {
       setBank(data.bank ?? null);
       setStorageMode(data.storageMode);
       setWrittenMarking(data.writtenMarking ?? true);
+      setAiModel(data.ai?.model ?? null);
       // Re-read on every listing rather than only at sign-in: the token outlives
       // a page reload, so a warning that arrived once with the login reply was
       // gone the moment the page was refreshed.
@@ -429,6 +439,7 @@ export function AdminPage() {
       setEditing(question);
     }
     listScrollRef.current = window.scrollY;
+    listTabRef.current = tab === "ai" ? "ai" : "list";
     // What the list last said does not apply to the form.
     setNotice(null);
     setError(null);
@@ -444,7 +455,7 @@ export function AdminPage() {
 
   function backToList() {
     setEditing(null);
-    setTab("list");
+    setTab(listTabRef.current);
     const position = listScrollRef.current;
     // Two frames: the list is drawn in the first, and only then is it tall
     // enough to scroll back down.
@@ -656,6 +667,15 @@ export function AdminPage() {
       setSheetNote({ kind: "error", text: adminText.importUnreadable });
     }
   }
+
+  // Each written question as it is now, once the list has been read again: a
+  // draft that has since been saved says so, and a deleted one goes. While the
+  // list is filtered, one not in it may only be filtered out.
+  const writtenNow = aiWritten.flatMap((question) => {
+    const current = questions.find((candidate) => candidate.id === question.id);
+    if (current) return [current];
+    return subjectFilter || searchQuery ? [question] : [];
+  });
 
   const bankTotal = bank?.total ?? questions.length;
   const filtered = subjectFilter.length > 0 || searchQuery.length > 0;
@@ -878,6 +898,26 @@ export function AdminPage() {
             />
           </section>
         )}
+
+        {/* Kept mounted like the form, so a request under way is still there. */}
+        <section
+          className="panel"
+          role="tabpanel"
+          id="admin-panel-ai"
+          aria-labelledby="admin-tab-ai"
+          style={tab === "ai" ? undefined : { display: "none" }}
+        >
+          <AdminAiQuestions
+            model={aiModel}
+            written={writtenNow}
+            onWritten={(added) => {
+              setAiWritten((current) => [...added, ...current]);
+              void latestRefresh.current();
+            }}
+            onEdit={startEditing}
+            onSessionEnded={endSession}
+          />
+        </section>
 
         {tab === "reports" && (
           <section className="panel" role="tabpanel" id="admin-panel-reports" aria-labelledby="admin-tab-reports">

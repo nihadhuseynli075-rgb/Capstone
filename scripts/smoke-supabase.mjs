@@ -21,6 +21,7 @@ import { createHash, randomUUID } from "node:crypto";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startFakeOpenAi } from "./fake-openai.mjs";
 import { createChecks, request } from "./smoke-kit.mjs";
 import { startStandin } from "./supabase-standin.mjs";
 
@@ -139,6 +140,9 @@ async function main() {
       SUPABASE_SERVICE_ROLE_KEY: "standin-service-role-key",
       API_PORT: String(apiPort),
       ADMIN_PASSWORD,
+      // Blank, so a real key in .env is never used (or paid for) here. ChatGPT
+      // is checked further down, against a stand-in of its own.
+      OPENAI_API_KEY: "",
       GEMINI_API_KEY: "smoke-fake-key",
       GEMINI_BASE_URL: marker.url
     },
@@ -1245,6 +1249,61 @@ async function main() {
     });
     const late = await submit(lateTest, lateKey, rightAnswers(lateTest));
     check("a paper past its time is refused", late.status === 409 && late.body.code === "time-expired", `${late.status} ${JSON.stringify(late.body)}`);
+
+    // A pause is taken off the clock, and only a real one.
+    const pauseCall = (paper, key, action) =>
+      call(`/api/tests/${paper.id}/${action}`, { method: "POST", body: { studentKey: key } });
+    const moveAttempt = (paper, body) =>
+      request(standin.url, `/__standin/rows/test_attempts/${paper.id}`, { method: "PATCH", body });
+    const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+    const pauseKey = randomUUID();
+    const pauseTest = (await generate(pauseKey, undefined, { timeLimitMinutes: 5 })).body.test;
+    await pauseCall(pauseTest, pauseKey, "pause");
+    // Started two hours ago and paused two minutes in: three minutes left.
+    await moveAttempt(pauseTest, { created_at: minutesAgo(120), paused_at: minutesAgo(118) });
+    const pauseEnd = await pauseCall(pauseTest, pauseKey, "resume");
+    check(
+      "a long pause is counted by the server's clock",
+      pauseEnd.status === 200 && Math.abs(pauseEnd.body.pausedSeconds - 118 * 60) <= 5,
+      JSON.stringify(pauseEnd.body)
+    );
+    const pauseSubmit = await submit(pauseTest, pauseKey, rightAnswers(pauseTest));
+    check(
+      "and the paper is taken, with only the time its clock ran",
+      pauseSubmit.status === 200 && Math.abs(pauseSubmit.body.timeTakenSeconds - 120) <= 5,
+      `${pauseSubmit.status} ${pauseSubmit.body.timeTakenSeconds}`
+    );
+
+    const stillPausedKey = randomUUID();
+    const stillPaused = (await generate(stillPausedKey, undefined, { timeLimitMinutes: 5 })).body.test;
+    await pauseCall(stillPaused, stillPausedKey, "pause");
+    await moveAttempt(stillPaused, { created_at: minutesAgo(120), paused_at: minutesAgo(118) });
+    const stillPausedSubmit = await submit(stillPaused, stillPausedKey, rightAnswers(stillPaused));
+    check("a paper handed in while paused is measured to the pause", stillPausedSubmit.status === 200, `got ${stillPausedSubmit.status}`);
+
+    const latePauseKey = randomUUID();
+    const latePause = (await generate(latePauseKey, undefined, { timeLimitMinutes: 5 })).body.test;
+    await moveAttempt(latePause, { created_at: minutesAgo(5) });
+    const tooLate = await pauseCall(latePause, latePauseKey, "pause");
+    check(
+      "a clock that has run out cannot be paused, even in the grace",
+      tooLate.status === 409 && tooLate.body.code === "time-expired",
+      `${tooLate.status} ${JSON.stringify(tooLate.body)}`
+    );
+
+    const bothKey = randomUUID();
+    const bothTest = (await generate(bothKey, undefined, { timeLimitMinutes: 5 })).body.test;
+    await pauseCall(bothTest, bothKey, "pause");
+    await moveAttempt(bothTest, { paused_at: minutesAgo(1), created_at: minutesAgo(2) });
+    await control("latency", { ms: 60 });
+    const bothResumes = await Promise.all([pauseCall(bothTest, bothKey, "resume"), pauseCall(bothTest, bothKey, "resume")]);
+    await control("latency", { ms: 0 });
+    check(
+      "two presses of Continue count the pause once",
+      bothResumes.every((reply) => reply.status === 200 && Math.abs(reply.body.pausedSeconds - 60) <= 5),
+      JSON.stringify(bothResumes.map((reply) => reply.body))
+    );
 
     // Handed in on time, but marking took minutes and then the save failed:
     // by the time the browser sends it again, the limit and its grace are
@@ -3465,6 +3524,154 @@ async function main() {
     // Each page carries the total, so the read stops the moment it has every
     // row rather than asking once more for an empty page.
     check("and reads the bank in as many pages as it fills", catalogPages.length === 2, `${catalogPages.length} pages`);
+
+    // -----------------------------------------------------------------------
+    section("ChatGPT: explaining a mistake, writing questions and marking");
+    const openai = await startFakeOpenAi();
+    const aiPort = await freePort();
+    const aiUrl = `http://127.0.0.1:${aiPort}`;
+    const aiApi = spawn(process.execPath, ["--import", "tsx", path.join("apps", "api", "src", "server.ts")], {
+      cwd: root,
+      env: {
+        ...process.env,
+        SUPABASE_URL: standin.url,
+        SUPABASE_SECRET_KEY: "standin-service-role-key",
+        SUPABASE_SERVICE_ROLE_KEY: "standin-service-role-key",
+        API_PORT: String(aiPort),
+        ADMIN_PASSWORD,
+        OPENAI_API_KEY: "smoke-openai-key",
+        OPENAI_BASE_URL: openai.url,
+        OPENAI_MODEL: "smoke-model",
+        AI_DAILY_EXPLANATIONS: "5",
+        GEMINI_API_KEY: "smoke-fake-key",
+        GEMINI_BASE_URL: marker.url
+      },
+      stdio: ["ignore", "ignore", "pipe"]
+    });
+    aiApi.stderr.on("data", (chunk) => apiLog.push(chunk.toString()));
+
+    try {
+      await waitForHealth(aiUrl, aiApi);
+      const ai = (route, options) => request(aiUrl, route, options);
+      const aiToken = (await ai("/api/admin/login", { method: "POST", body: { password: ADMIN_PASSWORD } })).body.token;
+
+      const offListing = await call("/api/admin/questions?search=zzzz-none", { token: adminToken });
+      const onListing = await ai("/api/admin/questions?search=zzzz-none", { token: aiToken });
+      check(
+        "the dashboard is told whether ChatGPT is set up, and which model",
+        offListing.body.ai === null && onListing.body.ai?.model === "smoke-model",
+        JSON.stringify([offListing.body.ai, onListing.body.ai])
+      );
+
+      const aiTopic = `${topicId}-ai`;
+      const askFor = { subjectId: "math", topicId: aiTopic, difficulty: "hard", type: "multiple-choice", count: 3, note: "" };
+      const write = (body, token = aiToken) => ai("/api/admin/questions/generate", { method: "POST", token, body });
+      check("writing questions needs the admin", (await write(askFor, "nobody")).status === 401);
+      check("and a sensible request", (await write({ ...askFor, count: 50 })).status === 400);
+      const offWrite = await call("/api/admin/questions/generate", { method: "POST", token: adminToken, body: askFor });
+      check("without a key it says ChatGPT is not set up", offWrite.status === 503, `got ${offWrite.status}`);
+
+      const wrote = await write(askFor);
+      const writtenRows = wrote.body.questions ?? [];
+      check("ChatGPT writes as many as were asked for", wrote.status === 201 && writtenRows.length === 3, JSON.stringify(wrote.body).slice(0, 300));
+      check("every one of them a draft, with both translations", writtenRows.every((item) => item.status === "draft" && item.translations.ru && item.translations.az));
+      check(
+        "the one whose key the check disagreed with says so",
+        writtenRows.filter((item) => item.source === "AI-generated, answer not confirmed").map((item) => /key is wrong/.test(item.prompt)).join() === "true" &&
+          writtenRows.filter((item) => item.source === "AI-generated").length === 2,
+        JSON.stringify(writtenRows.map((item) => item.source))
+      );
+      const writeCall = openai.requests.find((item) => item.body.text?.format?.name === "new_questions");
+      check(
+        "asked with the key, the model, a strict schema, and nothing stored",
+        writeCall?.path === "/v1/responses" &&
+          writeCall.headers.authorization === "Bearer smoke-openai-key" &&
+          writeCall.body.model === "smoke-model" &&
+          writeCall.body.store === false &&
+          writeCall.body.text.format.strict === true
+      );
+
+      const aiKey = randomUUID();
+      const aiPaper = () =>
+        ai("/api/tests/generate", {
+          method: "POST",
+          body: { studentKey: aiKey, subjectId: "math", topicIds: [aiTopic], difficultyMode: "custom", questionCount: 5, timeLimitMinutes: 20 }
+        });
+      const draftsOnly = await aiPaper();
+      check("a draft is in no test", draftsOnly.status === 409 && draftsOnly.body.code === "no-questions", `got ${draftsOnly.status}`);
+
+      const [approved] = writtenRows;
+      const { id, createdAt, updatedAt, status, subtopic, ...approvedDraft } = approved;
+      const saved = await ai(`/api/admin/questions/${id}`, { method: "PUT", token: aiToken, body: approvedDraft });
+      check("until an admin has saved it", saved.status === 200 && saved.body.question.status === "ready", JSON.stringify(saved.body).slice(0, 200));
+
+      const aiTest = (await aiPaper()).body.test;
+      const explain = (body, key = aiKey) =>
+        ai(`/api/tests/${aiTest.id}/explain`, { method: "POST", body: { studentKey: key, position: 0, ...body } });
+      const tooSoon = await explain({});
+      check("a question is not explained before the paper is handed in", tooSoon.status === 409 && tooSoon.body.code === "not-submitted", `${tooSoon.status}`);
+
+      const aiResult = await ai(`/api/tests/${aiTest.id}/submit`, {
+        method: "POST",
+        body: { studentKey: aiKey, timeTakenSeconds: 5, answers: [{ questionId: aiTest.questions[0].id, position: 0, answer: "wrong" }] }
+      });
+      check("the result says mistakes can be explained", aiResult.body.aiExplain === true, JSON.stringify(aiResult.body).slice(0, 200));
+      const aiReopened = await ai(`/api/tests/attempts/${aiTest.id}?studentKey=${aiKey}`);
+      const offReopened = await call(`/api/tests/attempts/${aiTest.id}?studentKey=${aiKey}`);
+      check("so does the reopened one, and not without a key", aiReopened.body.aiExplain === true && offReopened.body.aiExplain === false);
+
+      const otherExplain = await explain({}, randomUUID());
+      check("only its own student may ask", otherExplain.status === 403, `got ${otherExplain.status}`);
+      const offExplain = await call(`/api/tests/${aiTest.id}/explain`, { method: "POST", body: { studentKey: aiKey, position: 0 } });
+      check("without a key it is not available", offExplain.status === 503 && offExplain.body.code === "ai-unavailable", `${offExplain.status}`);
+
+      const explained = await explain({ language: "az" });
+      const explainCall = openai.requests.at(-1);
+      check("a mistake is explained", explained.status === 200 && /wrong numbers/.test(explained.body.reply ?? ""), JSON.stringify(explained.body));
+      check("in the student's language, from the paper's own question", /Write in Azerbaijani/.test(explainCall.body.input[0].content.at(-1).text));
+      check("with nothing that says who the student is", !JSON.stringify(explainCall.body).includes(aiKey));
+
+      const followUp = await explain({ question: "Why 4?", earlier: [{ question: "", reply: explained.body.reply }] });
+      check("a follow-up is answered", followUp.body.reply === "You asked: Why 4?", JSON.stringify(followUp.body));
+      const flagged = await explain({ question: "FLAG ME" });
+      check("something harmful is turned away", flagged.status === 422 && flagged.body.code === "ai-declined", `${flagged.status}`);
+      const aiDown = await explain({ question: "AI DOWN" });
+      check("a failure is said to be one", aiDown.status === 503 && aiDown.body.code === "ai-unavailable", `${aiDown.status}`);
+      const tooLong = await explain({ question: "x".repeat(301) });
+      check("a question too long is refused before it is paid for", tooLong.status === 400, `got ${tooLong.status}`);
+      await explain({});
+      const paidBefore = openai.requests.length;
+      const spent = await explain({});
+      check(
+        "past the day's total nothing more is asked",
+        spent.status === 503 && openai.requests.length === paidBefore,
+        `${spent.status} ${openai.requests.length - paidBefore}`
+      );
+
+      const geminiBefore = marker.requests.length;
+      const aiWritten = (
+        await ai("/api/tests/generate", {
+          method: "POST",
+          body: { studentKey: aiKey, subjectId: "russian", topicIds: [writtenTopic], difficultyMode: "custom", questionCount: 5, timeLimitMinutes: 30 }
+        })
+      ).body.test;
+      const aiMarked = await ai(`/api/tests/${aiWritten.id}/submit`, {
+        method: "POST",
+        body: { studentKey: aiKey, timeTakenSeconds: 5, answers: [{ questionId: aiWritten.questions[0].id, position: 0, answer: "Запомнить. SCORE:2" }] }
+      });
+      check(
+        "with its key set, ChatGPT marks written answers and Gemini is not asked",
+        aiMarked.body.reviews?.[0]?.score === 2 &&
+          aiMarked.body.reviews[0].feedback === "Fake ChatGPT feedback." &&
+          marker.requests.length === geminiBefore,
+        JSON.stringify(aiMarked.body.reviews?.[0])
+      );
+    } catch (error) {
+      check("the ChatGPT checks run to the end", false, error.stack);
+    } finally {
+      if (aiApi.exitCode === null) aiApi.kill();
+      await openai.close();
+    }
 
     // -----------------------------------------------------------------------
     // Not a Supabase code path, but this is the suite that starts APIs of its

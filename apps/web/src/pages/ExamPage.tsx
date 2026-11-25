@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SubmittedAnswer } from "@grade9/shared";
-import { decodeAnswerSet, encodeAnswerSet, writtenAnswerMaxLength } from "@grade9/shared";
+import { canPause, decodeAnswerSet, encodeAnswerSet, writtenAnswerMaxLength } from "@grade9/shared";
 import { MathText } from "../components/MathText";
 import { PassageText, PromptText } from "../components/PromptText";
 import { navigate, replaceRoute, setLeaveGuard } from "../app/router";
@@ -9,20 +9,23 @@ import { SignInToFinishButton } from "../features/auth/SignInToFinishButton";
 import { fill } from "../features/friends/fill";
 import {
   clearActiveTest,
+  deadlineOf,
   forgetResultsDue,
   loadActiveTest,
   loadLastResult,
   markHandedIn,
   markResultsDue,
   saveLastResult,
+  savePause,
   saveProgress,
+  secondsLeftOn,
   takeResultsDue,
   type ActiveTest
 } from "../lib/examSession";
 import { useLanguage } from "../lib/i18n";
 import { difficultyLabel, formatCount, paperTitle, testErrorText, topicLabel } from "../lib/testText";
 import { ApiError } from "../services/apiClient";
-import { isAccountNotReady, submitTest, type HandedIn } from "../services/testsApi";
+import { isAccountNotReady, setTestPaused, submitTest, type HandedIn } from "../services/testsApi";
 
 /**
  * Refusals that no amount of resending changes: out of time, or a paper that
@@ -211,12 +214,57 @@ export function ExamPage() {
     }
   }, [active, answers, currentIndex]);
 
-  const deadline = useMemo(() => {
-    if (!active || active.test.settings.timeLimitMinutes === null) return null;
-    return active.startedAt + active.test.settings.timeLimitMinutes * 60_000;
-  }, [active]);
+  const deadline = useMemo(() => (active ? deadlineOf(active) : null), [active]);
+  const paused = active?.pausedAt !== undefined;
+  const secondsLeft = active ? secondsLeftOn(active, now) : null;
 
-  const secondsLeft = deadline === null ? null : Math.round((deadline - now) / 1000);
+  /*
+   * Pausing a timed custom test (Nihad's tester, 25 Nov 2026). The server is
+   * asked first and the clock here only follows its answer: the time limit is
+   * the server's, so a clock stopped on screen alone would run out unseen.
+   * The figures come back with it, so a press whose answer was lost can be
+   * made again without the two drifting apart.
+   */
+  const [pausing, setPausing] = useState(false);
+  const [pauseError, setPauseError] = useState<"pause" | "resume" | null>(null);
+  const resumeRef = useRef<HTMLButtonElement>(null);
+  const resumedRef = useRef(false);
+
+  async function changePause(pause: boolean) {
+    if (!active || pausing || submittedRef.current) return;
+    setPausing(true);
+    setPauseError(null);
+    try {
+      const state = await setTestPaused(active.test.id, pause);
+      // Handed in meanwhile (the time ran out as it was pressed): nothing to stop.
+      if (submittedRef.current) return;
+      const at = Date.now();
+      const clock = { pausedAt: state.paused ? at : undefined, pausedMs: state.pausedSeconds * 1000 };
+      try {
+        savePause(active.test.id, clock);
+      } catch {
+        // As for progress: it only costs a refresh knowing about the pause.
+      }
+      // The clock restarts from this moment, not from the last tick before it.
+      setNow(at);
+      resumedRef.current = !state.paused;
+      setActive((current) => (current ? { ...current, ...clock } : current));
+    } catch {
+      setPauseError(pause ? "pause" : "resume");
+    } finally {
+      setPausing(false);
+    }
+  }
+
+  // The button that was pressed goes away with the page it was on, so focus
+  // goes to what the student needs next: Resume, and then the question.
+  useEffect(() => {
+    if (paused) resumeRef.current?.focus();
+    else if (resumedRef.current) {
+      resumedRef.current = false;
+      promptRef.current?.focus({ preventScroll: true });
+    }
+  }, [paused]);
 
   const handleSubmit = useCallback(
     async (reason: "manual" | "time-up") => {
@@ -241,7 +289,7 @@ export function ExamPage() {
         answer: (answers[question.id] ?? "").slice(0, writtenAnswerMaxLength)
       }));
 
-      const timeTakenSeconds = Math.max(0, Math.round((Date.now() - active.startedAt) / 1000));
+      const timeTakenSeconds = Math.max(0, Math.round((Date.now() - active.startedAt - (active.pausedMs ?? 0)) / 1000));
       const giveUpAt = Date.now() + STILL_MARKING_MAX_WAIT_MS;
 
       // Sends the paper, and sends it again while another hand-in of it is
@@ -348,11 +396,11 @@ export function ExamPage() {
   // Drive the countdown off wall-clock time, so a backgrounded tab that stops
   // firing intervals still shows the right remaining time when it wakes up.
   useEffect(() => {
-    if (deadline === null) return;
+    if (deadline === null || paused) return;
 
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
-  }, [deadline]);
+  }, [deadline, paused]);
 
   // A hidden tab has its timers throttled to about once a minute, and can have
   // them suspended altogether. The deadline can therefore pass without the
@@ -375,12 +423,12 @@ export function ExamPage() {
   }, [deadline]);
 
   useEffect(() => {
-    if (secondsLeft === null || secondsLeft > 0) return;
+    if (secondsLeft === null || secondsLeft > 0 || paused) return;
     if (autoSubmitRef.current || submittedRef.current) return;
 
     autoSubmitRef.current = true;
     void handleSubmit("time-up");
-  }, [secondsLeft, handleSubmit]);
+  }, [secondsLeft, paused, handleSubmit]);
 
   // On a phone the question palette is a single scrolling strip rather than
   // fifty dots wrapped over seven rows, so moving through the paper has to drag
@@ -429,7 +477,8 @@ export function ExamPage() {
   // the time is the server's, counted from when the test was made. A guest
   // has no dashboard (the home page is the landing page), so their question
   // names only the builder.
-  const timed = active !== null && active.test.settings.timeLimitMinutes !== null;
+  // Paused, the clock is not running, so the question does not say that it is.
+  const timed = active !== null && active.test.settings.timeLimitMinutes !== null && !paused;
   const leaveText =
     active === null
       ? null
@@ -614,7 +663,7 @@ export function ExamPage() {
 
         {/* Reachable from every question, not only the last. Gone with the
             paper's other buttons once the server has refused it for good. */}
-        {!dead && (
+        {!dead && !paused && (
           <button
             type="button"
             className="ghost-button exam-finish-early"
@@ -626,18 +675,54 @@ export function ExamPage() {
           </button>
         )}
 
+        {!dead && !paused && canPause(active.test.settings, active.test.studentTestId) && (
+          <button
+            type="button"
+            className="ghost-button exam-pause"
+            onClick={() => void changePause(true)}
+            // Busy rather than disabled, which would drop the keyboard's focus.
+            aria-disabled={pausing || submitting || undefined}
+          >
+            {t("exam.pause")}
+          </button>
+        )}
+
         <div className={`exam-timer ${secondsLeft !== null && secondsLeft <= 60 ? "urgent" : ""}`}>
           {secondsLeft === null ? (
             <span className="timer-untimed">{t("exam.untimed")}</span>
           ) : (
             <>
               <span className="timer-value">{formatClock(secondsLeft)}</span>
-              <span className="timer-label">{t("exam.remaining")}</span>
+              <span className="timer-label">{t(paused ? "exam.paused" : "exam.remaining")}</span>
             </>
           )}
         </div>
       </div>
 
+      {pauseError && (
+        <p className="error-banner" role="alert">
+          {t(pauseError === "pause" ? "exam.pauseFailed" : "exam.resumeFailed")}
+        </p>
+      )}
+
+      {/* While the clock stands still the paper is put away: the time left is
+          for answering, so it cannot be answered without using any. */}
+      {paused ? (
+        <section className="question-card exam-paused">
+          <h2>{t("exam.pausedTitle")}</h2>
+          <p>{t("exam.pausedBody")}</p>
+          <button
+            type="button"
+            className="primary-button"
+            ref={resumeRef}
+            onClick={() => void changePause(false)}
+            aria-disabled={pausing || undefined}
+          >
+            {t("exam.unpause")}
+          </button>
+        </section>
+      ) : (
+      <>
       {active.short && (
         <p className="warning-banner">
           {fill(t("exam.short"), {
@@ -937,6 +1022,9 @@ export function ExamPage() {
             </button>
           )}
         </div>
+      )}
+
+      </>
       )}
 
       {/* Escape (the dialog's cancel) and the backdrop both mean "keep going". */}

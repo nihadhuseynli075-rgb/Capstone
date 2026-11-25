@@ -1,4 +1,4 @@
-import type { BankQuestion, QuestionDraft, QuestionReport, ReportStatus } from "@grade9/shared";
+import type { AiQuestionRequest, BankQuestion, QuestionDraft, QuestionReport, ReportStatus } from "@grade9/shared";
 import { safeSessionStorage } from "../lib/safeStorage";
 import { apiRequest } from "./apiClient";
 
@@ -51,6 +51,8 @@ export async function fetchQuestions(filters: {
   usingDefaultPassword: boolean;
   /** Whether the AI marker is set up. Optional so an older API still reads. */
   writtenMarking?: boolean;
+  /** The ChatGPT model set up for writing questions, or null without one. Absent from an older API. */
+  ai?: { model: string } | null;
 }> {
   const params = new URLSearchParams();
   if (filters.subject) params.set("subject", filters.subject);
@@ -60,6 +62,17 @@ export async function fetchQuestions(filters: {
   const query = params.toString();
 
   return apiRequest(`/api/admin/questions${query ? `?${query}` : ""}`, {
+    token: getAdminToken() ?? undefined
+  });
+}
+
+/** Has ChatGPT write questions, which are saved as drafts. `dropped` is how many did not hold together. */
+export function writeQuestionsWithAi(
+  request: AiQuestionRequest
+): Promise<{ questions: BankQuestion[]; dropped: number }> {
+  return apiRequest("/api/admin/questions/generate", {
+    method: "POST",
+    body: request,
     token: getAdminToken() ?? undefined
   });
 }

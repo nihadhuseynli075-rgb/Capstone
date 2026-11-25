@@ -2,21 +2,21 @@ import { useEffect, useState } from "react";
 import { handInLimits } from "@grade9/shared";
 import { navigate } from "../app/router";
 import { fill } from "../features/friends/fill";
-import { clearActiveTest, loadActiveTest, type ActiveTest } from "../lib/examSession";
+import { clearActiveTest, deadlineOf, loadActiveTest, type ActiveTest } from "../lib/examSession";
 import { useLanguage } from "../lib/i18n";
 import { paperTitle } from "../lib/testText";
 
 /**
  * When the API stops taking a paper, or null for an untimed one, which it
- * always takes. A timed paper is taken until a minute past its limit. One this
+ * always takes, and a paused one, whose clock is standing still. A timed paper is taken until a minute past its limit. One this
  * tab handed in on time is taken for longer: as the retry of a hand-in whose
  * save failed, for a while after it was first sent (both in handInLimits).
  */
 function closesAt(paper: ActiveTest): number | null {
-  const limit = paper.test.settings.timeLimitMinutes;
-  if (limit === null) return null;
+  const deadline = deadlineOf(paper);
+  if (deadline === null || paper.pausedAt !== undefined) return null;
 
-  const graceEnds = paper.startedAt + limit * 60_000 + handInLimits.graceSeconds * 1000;
+  const graceEnds = deadline + handInLimits.graceSeconds * 1000;
   const handedIn = paper.handedInAt;
   return handedIn !== undefined && handedIn <= graceEnds
     ? Math.max(graceEnds, handedIn + handInLimits.onTimeRetryMinutes * 60_000)

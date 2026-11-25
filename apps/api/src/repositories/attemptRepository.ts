@@ -53,6 +53,10 @@ export interface StoredAttempt {
   submittedAt: string | null;
   /** The student-made test this attempt sat, or null for one drawn from the bank. */
   studentTestId: string | null;
+  /** When the clock was paused, or null while it runs (0021). */
+  pausedAt: string | null;
+  /** Seconds of every finished pause, which the time limit does not count. */
+  pausedSeconds: number;
 }
 
 const memoryAttempts = new Map<string, StoredAttempt>();
@@ -97,7 +101,9 @@ export async function createAttempt(input: {
     timeTakenSeconds: null,
     createdAt: new Date().toISOString(),
     submittedAt: null,
-    studentTestId: input.studentTestId ?? null
+    studentTestId: input.studentTestId ?? null,
+    pausedAt: null,
+    pausedSeconds: 0
   };
 
   if (!supabaseAdmin) {
@@ -222,8 +228,72 @@ export async function getAttempt(id: string): Promise<StoredAttempt | null> {
     timeTakenSeconds: (data.time_taken_seconds ?? null) as number | null,
     createdAt: data.created_at as string,
     submittedAt: (data.submitted_at ?? null) as string | null,
-    studentTestId: (data.student_test_id ?? null) as string | null
+    studentTestId: (data.student_test_id ?? null) as string | null,
+    // Absent from a database that has not run 0021, where nothing can be paused.
+    pausedAt: (data.paused_at ?? null) as string | null,
+    pausedSeconds: (data.paused_seconds ?? 0) as number
   };
+}
+
+/** Thrown when the database has no columns to keep a pause in (0021 not run). */
+export class PauseUnavailableError extends Error {}
+
+/** A failed pause or restart, told apart from a database without the columns for one. */
+function pauseWriteError(error: { code?: string; message: string }): Error {
+  return error.code === "PGRST204" || error.code === "42703"
+    ? new PauseUnavailableError("Run migration 0021 to let tests be paused.")
+    : new Error(`Failed to pause the test: ${error.message}`);
+}
+
+/**
+ * Stops an open paper's clock. Returns false when there was nothing to do: it
+ * is paused already, or has been handed in. The filters make the write a
+ * compare-and-set, so of two presses only one sets the moment it was paused.
+ */
+export async function pauseAttempt(id: string, at: Date): Promise<boolean> {
+  if (!supabaseAdmin) {
+    const attempt = memoryAttempts.get(id);
+    if (!attempt || attempt.submittedAt !== null || attempt.pausedAt !== null) return false;
+    attempt.pausedAt = at.toISOString();
+    return true;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("test_attempts")
+    .update({ paused_at: at.toISOString() })
+    .eq("id", id)
+    .is("submitted_at", null)
+    .is("paused_at", null)
+    .select("id");
+
+  if (error) throw pauseWriteError(error);
+  return (data ?? []).length > 0;
+}
+
+/**
+ * Starts a paused paper's clock again, with the pause added to the rest.
+ * Only while it is still the pause that was read: of two presses, the second
+ * must not count the same pause twice.
+ */
+export async function resumeAttempt(id: string, pausedAt: string, pausedSeconds: number): Promise<boolean> {
+  if (!supabaseAdmin) {
+    const attempt = memoryAttempts.get(id);
+    if (!attempt || attempt.submittedAt !== null || attempt.pausedAt !== pausedAt) return false;
+    attempt.pausedAt = null;
+    attempt.pausedSeconds = pausedSeconds;
+    return true;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("test_attempts")
+    .update({ paused_at: null, paused_seconds: pausedSeconds })
+    .eq("id", id)
+    .is("submitted_at", null)
+    .eq("paused_at", pausedAt)
+    .select("id");
+
+  if (error) throw pauseWriteError(error);
+  return (data ?? []).length > 0;
 }
 
 /**

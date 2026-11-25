@@ -24,6 +24,26 @@ export interface ActiveTest {
    * time runs out (handInLimits), and the resume banner reads this to know so.
    */
   handedInAt?: number;
+  /** When this tab's clock was paused, while it is. Timed custom tests only (see canPause). */
+  pausedAt?: number;
+  /** Every finished pause, in milliseconds, as the server counted them. */
+  pausedMs?: number;
+}
+
+/**
+ * When a timed paper's time runs out, or null for an untimed one. A pause puts
+ * it off by its own length; while one is under way the clock stands still, so
+ * the time left is measured from the moment it began (see secondsLeftOn).
+ */
+export function deadlineOf(paper: ActiveTest): number | null {
+  const limit = paper.test.settings.timeLimitMinutes;
+  return limit === null ? null : paper.startedAt + limit * 60_000 + (paper.pausedMs ?? 0);
+}
+
+/** Seconds left on a paper's clock, or null when it has none. */
+export function secondsLeftOn(paper: ActiveTest, now: number): number | null {
+  const deadline = deadlineOf(paper);
+  return deadline === null ? null : Math.round((deadline - (paper.pausedAt ?? now)) / 1000);
 }
 
 /**
@@ -52,6 +72,16 @@ export function saveActiveTest(active: ActiveTest): void {
 /** Records the answers and the question on screen for the paper in progress. */
 export function saveProgress(testId: string, answers: Record<string, string>, currentIndex: number): void {
   safeSessionStorage.setItem(PROGRESS_KEY, JSON.stringify({ testId, answers, currentIndex }));
+}
+
+/** Notes a pause, or the end of one, on the saved paper, so a refresh keeps the clock where it stands. */
+export function savePause(testId: string, pause: { pausedAt: number | undefined; pausedMs: number }): void {
+  const raw = safeSessionStorage.getItem(ACTIVE_TEST_KEY);
+  const stored = raw === null ? null : parseStored(raw);
+  if (!isRecord(stored) || !isRecord(stored.test) || stored.test.id !== testId) return;
+
+  // JSON leaves an undefined pausedAt out, which is how a running clock is kept.
+  safeSessionStorage.setItem(ACTIVE_TEST_KEY, JSON.stringify({ ...stored, ...pause }));
 }
 
 /**
@@ -169,7 +199,9 @@ function readActiveTest(value: unknown, progress: unknown): ActiveTest | null {
       typeof index === "number" && Number.isInteger(index)
         ? Math.min(Math.max(index, 0), questions.length - 1)
         : 0,
-    ...(isFiniteNumber(value.handedInAt) ? { handedInAt: value.handedInAt } : {})
+    ...(isFiniteNumber(value.handedInAt) ? { handedInAt: value.handedInAt } : {}),
+    ...(isFiniteNumber(value.pausedAt) ? { pausedAt: value.pausedAt } : {}),
+    ...(isFiniteNumber(value.pausedMs) && value.pausedMs > 0 ? { pausedMs: value.pausedMs } : {})
   };
 }
 

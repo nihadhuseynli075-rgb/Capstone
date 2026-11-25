@@ -2801,3 +2801,153 @@ html[data-theme="dark"] body:has(.dashboard) {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+
+/* ------------------------------------------------- pausing a custom test */
+.exam-bar .exam-pause {
+  order: 2;
+  white-space: nowrap;
+}
+
+/* Beside the clock it stops, with Finish last. */
+.exam-bar .exam-pause ~ .exam-timer {
+  order: 1;
+}
+
+.exam-bar:has(.exam-pause) .exam-finish-early {
+  order: 3;
+  margin-left: 0;
+}
+
+.exam-paused {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 64px 24px;
+  text-align: center;
+}
+
+/* No question map while paused, so the panel takes its column too. */
+.exam-layout > .exam-paused {
+  grid-column: 1 / -1;
+}
+
+.exam-paused h2,
+.exam-paused p {
+  margin: 0;
+}
+
+.exam-paused p {
+  max-width: 46ch;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  /* Three things beside the title left it a word wide, so it takes a line of
+     its own and the clock, Pause and Finish share the next. */
+  .exam-bar:has(.exam-pause) {
+    gap: 8px;
+  }
+
+  .exam-bar:has(.exam-pause) .exam-heading {
+    flex: 1 0 100%;
+  }
+
+  .exam-bar:has(.exam-pause) .exam-timer {
+    margin-left: 0;
+    margin-right: auto;
+    padding: 8px 12px;
+  }
+
+  .exam-bar:has(.exam-pause) .timer-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .exam-bar .exam-pause {
+    flex: none;
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 0.88rem;
+  }
+}
+
+/* ------------------------------------------------- asking ChatGPT about a mistake */
+.ask-ai {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.ask-ai > * {
+  width: 100%;
+}
+
+.ask-ai > .ask-ai-open {
+  width: auto;
+}
+
+.ask-ai-turn {
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface-alt);
+}
+
+.ask-ai-reply p,
+.ask-ai-question {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.ask-ai-reply p:last-child {
+  margin-bottom: 0;
+}
+
+.ask-ai-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.ask-ai-form label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.ask-ai-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ask-ai-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.builder-steps .difficulty-detail + .difficulty-detail {
+  margin-top: 2px;
+}
+
+/* ------------------------------------------------- admin: write with AI */
+.admin-ai-form {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.admin-ai-form .admin-ai-note {
+  grid-column: 1 / -1;
+}
+
+.admin-ai-form button {
+  justify-self: start;
+}

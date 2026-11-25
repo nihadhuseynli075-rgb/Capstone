@@ -4,7 +4,9 @@ import {
   customDifficulties,
   customLimits,
   difficultyPresets,
+  difficultiesHardestFirst,
   fullMockSector,
+  levelsDrawn,
   sectorSubjects,
   sectors
 } from "@grade9/shared";
@@ -30,18 +32,14 @@ const difficultyModes: DifficultyMode[] = ["easy", "medium", "hard", "custom"];
 type CatalogTopic = CatalogSubject["topics"][number];
 
 /**
- * The one difficulty a test draws from, or null for every difficulty. A
- * preset draws only questions of its own difficulty; custom draws from all
- * three unless the student chose one for it.
+ * The levels of question a test draws from: Easy its own, Medium easy ones
+ * too, Hard and a mixed custom test all three (see levelsDrawn).
  */
-function bandOf(mode: DifficultyMode, customDifficulty: CustomDifficulty): Difficulty | null {
-  if (mode !== "custom") return mode;
-  return customDifficulty === "mixed" ? null : customDifficulty;
-}
+type Levels = readonly Difficulty[];
 
-/** How many questions a topic can supply in this band. */
-function questionsAt(topic: CatalogTopic, band: Difficulty | null): number {
-  return band === null ? topic.total : topic.counts[band];
+/** How many questions a topic can supply at these levels. */
+function questionsAt(topic: CatalogTopic, levels: Levels): number {
+  return levels.reduce((total, level) => total + topic.counts[level], 0);
 }
 
 /**
@@ -51,16 +49,17 @@ function questionsAt(topic: CatalogTopic, band: Difficulty | null): number {
  */
 function topicCountText(
   topic: CatalogTopic,
-  band: Difficulty | null,
+  levels: Levels,
   t: (key: TranslationKey) => string,
   tn: (key: TranslationKey, count: number) => string
 ): string {
   if (topic.total === 0) return t("builder.noQuestions");
 
-  const count = questionsAt(topic, band);
-  if (band === null) return tn("count.questions", count);
+  const count = questionsAt(topic, levels);
+  if (levels.length === difficultiesHardestFirst.length) return tn("count.questions", count);
 
-  const difficulty = difficultyLabel(t, band);
+  // "Easy + Medium", in the order the cards are in.
+  const difficulty = [...levels].reverse().map((level) => difficultyLabel(t, level)).join(" + ");
   if (count === 0) return fill(t("builder.topicNoneAt"), { difficulty });
   return fill(t("builder.topicCountAt"), { questions: tn("count.questions", count), difficulty });
 }
@@ -72,24 +71,30 @@ const noQuestionsYet: Record<Difficulty, TranslationKey> = {
   hard: "builder.noneHard"
 };
 
+/** The levels a card's test is made of, where it is more than its own. */
+const mixNote: Partial<Record<Difficulty, TranslationKey>> = {
+  medium: "builder.mixMedium",
+  hard: "builder.mixHard"
+};
+
 const presetModes: Difficulty[] = ["easy", "medium", "hard"];
 
 /**
  * How many questions a test of this kind can draw from these topics: the
- * questions of that band, or every question for a mixed custom test. The same
- * pool the API draws from (see mockTestGenerator), so the two cannot disagree.
+ * questions at the levels it takes. The same pool the API draws from (see
+ * mockTestGenerator), so the two cannot disagree.
  */
-function drawableCount(subject: CatalogSubject | null, topicIds: string[], band: Difficulty | null): number {
+function drawableCount(subject: CatalogSubject | null, topicIds: string[], levels: Levels): number {
   if (!subject) return 0;
 
   return subject.topics
     .filter((topic) => topicIds.includes(topic.id))
-    .reduce((total, topic) => total + questionsAt(topic, band), 0);
+    .reduce((total, topic) => total + questionsAt(topic, levels), 0);
 }
 
 /** What a test of the whole subject could draw: a full mock takes every topic. */
-function wholeSubjectCount(subject: CatalogSubject | undefined, band: Difficulty | null): number {
-  return subject ? drawableCount(subject, subject.topics.map((topic) => topic.id), band) : 0;
+function wholeSubjectCount(subject: CatalogSubject | undefined, levels: Levels): number {
+  return subject ? drawableCount(subject, subject.topics.map((topic) => topic.id), levels) : 0;
 }
 
 /** A sector's three subjects as the catalog has them, Maths first. */
@@ -102,8 +107,8 @@ function sectorCatalog(catalog: CatalogSubject[], sector: Sector) {
  * subjects. The API shares the paper out between them and gives one's
  * shortfall to the others, so the whole of what they hold is what counts.
  */
-function mockCount(catalog: CatalogSubject[], sector: Sector, band: Difficulty | null): number {
-  return sectorCatalog(catalog, sector).reduce((total, { subject }) => total + wholeSubjectCount(subject, band), 0);
+function mockCount(catalog: CatalogSubject[], sector: Sector, levels: Levels): number {
+  return sectorCatalog(catalog, sector).reduce((total, { subject }) => total + wholeSubjectCount(subject, levels), 0);
 }
 
 /**
@@ -111,9 +116,9 @@ function mockCount(catalog: CatalogSubject[], sector: Sector, band: Difficulty |
  * there, otherwise the first that can. Opening a subject on a difficulty it
  * has no questions for only showed a dead Start button.
  */
-function usableMode(count: (band: Difficulty) => number, current: DifficultyMode): DifficultyMode {
-  if (current === "custom" || count(current) > 0) return current;
-  return presetModes.find((mode) => count(mode) > 0) ?? current;
+function usableMode(count: (levels: Levels) => number, current: DifficultyMode): DifficultyMode {
+  if (current === "custom" || count(levelsDrawn(current)) > 0) return current;
+  return presetModes.find((mode) => count(levelsDrawn(mode)) > 0) ?? current;
 }
 
 /** The same bands as the topic bars on the results screen. */
@@ -234,7 +239,7 @@ export function TestBuilderPage() {
   const [sector, setSector] = useState<Sector>("az");
   const [difficultyMode, setDifficultyMode] = useState<DifficultyMode>("easy");
   const [customDifficulty, setCustomDifficulty] = useState<CustomDifficulty>("mixed");
-  const drawBand = bandOf(difficultyMode, customDifficulty);
+  const drawLevels = levelsDrawn(difficultyMode, customDifficulty);
 
   const countBox = useNumberBox(10, customLimits.minQuestions, customLimits.maxQuestions);
   const minutesBox = useNumberBox(20, customLimits.minMinutes, customLimits.maxMinutes);
@@ -281,7 +286,7 @@ export function TestBuilderPage() {
     if (requestedSector) {
       setFullMock(true);
       setSector(requestedSector);
-      setDifficultyMode((current) => usableMode((mode) => mockCount(catalog, requestedSector, mode), current));
+      setDifficultyMode((current) => usableMode((levels) => mockCount(catalog, requestedSector, levels), current));
       return;
     }
 
@@ -301,7 +306,7 @@ export function TestBuilderPage() {
       setFullMock(false);
       setSubjectId(first.id);
       setTopicIds(topics);
-      setDifficultyMode((current) => usableMode((mode) => drawableCount(first, topics, mode), current));
+      setDifficultyMode((current) => usableMode((levels) => drawableCount(first, topics, levels), current));
     }
   }, [catalog, requestedSubject, requestedTopic]);
 
@@ -355,11 +360,11 @@ export function TestBuilderPage() {
     return scores;
   }, [history, subjectId]);
 
-  /** How many questions the bank can actually supply for the current choices, in this band. */
-  const countFor = (chosen: Difficulty | null) =>
+  /** How many questions the bank can actually supply for the current choices, at these levels. */
+  const countFor = (chosen: Levels) =>
     fullMock && catalog ? mockCount(catalog, sector, chosen) : drawableCount(subject, topicIds, chosen);
 
-  const availableCount = countFor(drawBand);
+  const availableCount = countFor(drawLevels);
 
   // The count the test will be asked for: the custom box as it would settle
   // now, so the line below never promises a number that starting would change.
@@ -533,14 +538,14 @@ export function TestBuilderPage() {
       ? sectorCatalog(catalog, sector).map(({ id, subject: entry }) => ({
           id,
           label: subjectLabel(t, id, entry?.name),
-          empty: wholeSubjectCount(entry, drawBand) === 0
+          empty: wholeSubjectCount(entry, drawLevels) === 0
         }))
       : subject.topics
           .filter((topic) => topicIds.includes(topic.id))
           .map((topic) => ({
             id: topic.id,
             label: topicLabel(t, subject.id, topic.id, topic.name),
-            empty: questionsAt(topic, drawBand) === 0
+            empty: questionsAt(topic, drawLevels) === 0
           }))
   ).reverse();
   const baseSide = (climbReady ? waypoints.length : 1) % 2 === 0 ? "right" : "left";
@@ -653,7 +658,7 @@ export function TestBuilderPage() {
                 setFullMock(false);
                 setSubjectId(item.id);
                 setTopicIds(topics);
-                setDifficultyMode((current) => usableMode((mode) => drawableCount(item, topics, mode), current));
+                setDifficultyMode((current) => usableMode((levels) => drawableCount(item, topics, levels), current));
               }}
             >
               {subjectLabel(t, item.id, item.name)}
@@ -669,7 +674,7 @@ export function TestBuilderPage() {
             aria-pressed={fullMock}
             onClick={() => {
               setFullMock(true);
-              setDifficultyMode((current) => usableMode((mode) => mockCount(catalog, sector, mode), current));
+              setDifficultyMode((current) => usableMode((levels) => mockCount(catalog, sector, levels), current));
             }}
           >
             {t("builder.fullMock")}
@@ -693,7 +698,7 @@ export function TestBuilderPage() {
                   aria-pressed={selected}
                   onClick={() => {
                     setSector(item);
-                    setDifficultyMode((current) => usableMode((mode) => mockCount(catalog, item, mode), current));
+                    setDifficultyMode((current) => usableMode((levels) => mockCount(catalog, item, levels), current));
                   }}
                 >
                   <span className="difficulty-label">{t(item === "az" ? "builder.sector.az" : "builder.sector.ru")}</span>
@@ -736,14 +741,14 @@ export function TestBuilderPage() {
             return (
               <label
                 key={topic.id}
-                className={`topic-option ${questionsAt(topic, drawBand) === 0 ? "empty" : ""} ${
+                className={`topic-option ${questionsAt(topic, drawLevels) === 0 ? "empty" : ""} ${
                   selected ? "selected" : ""
                 }`}
               >
                 <input type="checkbox" checked={selected} onChange={() => toggleTopic(topic.id)} />
                 <span className="topic-name">{topicLabel(t, subject.id, topic.id, topic.name)}</span>
                 <span className="topic-count">
-                  {topicCountText(topic, drawBand, t, tn)}
+                  {topicCountText(topic, drawLevels, t, tn)}
                   {/* "Not tried yet" only once something in this subject has
                       been: on a first visit it would be on every tile and say
                       nothing. Nor on a topic with no questions to try. */}
@@ -778,8 +783,12 @@ export function TestBuilderPage() {
         <div className="difficulty-grid">
           {difficultyModes.map((mode) => {
             const selected = mode === difficultyMode;
-            const drawable = countFor(bandOf(mode, customDifficulty));
+            const drawable = countFor(levelsDrawn(mode, customDifficulty));
             const empty = mode !== "custom" && drawable === 0;
+            const note = mode === "custom" ? undefined : mixNote[mode];
+            // A Hard test of topics with no hard question at all is made of
+            // easier ones, and its card has to say so.
+            const noneOfItsOwn = mode !== "custom" && !empty && countFor([mode]) === 0;
 
             return (
               <button
@@ -804,6 +813,7 @@ export function TestBuilderPage() {
                         minutes: tn("count.minutes", difficultyPresets[mode].timeLimitMinutes)
                       })}
                 </span>
+                {note && <span className="difficulty-detail">{t(noneOfItsOwn ? noQuestionsYet[mode as Difficulty] : note)}</span>}
                 <span className={`difficulty-ready ${empty ? "empty" : ""}`}>
                   {mode === "custom"
                     ? fill(t("builder.customReady"), { available: String(drawable) })

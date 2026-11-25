@@ -17,7 +17,8 @@ import type { Language } from "./i18n";
  * about the data must stay true to the code: what
  * is stored (Supabase tables and photo storage), what a friend sees
  * (FriendPerson and FriendProgress in packages/shared), what the AI marker is
- * sent (services/writtenMarking.ts in the API) and what deleting an account
+ * sent (services/writtenMarking.ts in the API), what ChatGPT is sent to explain
+ * a mistake (services/aiExplain.ts) and what deleting an account
  * removes (deleteAccount in the API's profile repository). The age rule's
  * figures are not written in: {age} and {year} are filled from MIN_ACCOUNT_AGE
  * (packages/shared) by the page, and what is kept is in accountAge in the API.
@@ -110,9 +111,10 @@ export const legalTexts: Record<Language, LegalTexts> = {
           ]
         },
         {
-          heading: "Written answers and AI marking",
+          heading: "Written answers and AI",
           paragraphs: [
-            "Some questions ask you to write an answer in your own words. To mark it, your answer and the question are sent to an AI marking service (Gemini, made by Google). Your name and email address are not sent with them."
+            "Some questions ask you to write an answer in your own words. To mark it, your answer and the question are sent to an AI service: ChatGPT, made by OpenAI, or Gemini, made by Google. Your name and email address are not sent with them.",
+            "If you press Explain with AI under a mistake, the question, its right answer, your answer and anything you then type are sent to ChatGPT, made by OpenAI. Your name, email address and account are not sent, so please do not type anything personal. What you typed is checked for harmful content first. We ask OpenAI not to store the exchange in its own history and we do not store it either, but OpenAI may keep requests for a limited time to check for misuse."
           ]
         },
         {
@@ -213,9 +215,10 @@ export const legalTexts: Record<Language, LegalTexts> = {
           ]
         },
         {
-          heading: "Письменные ответы и проверка с помощью ИИ",
+          heading: "Письменные ответы и ИИ",
           paragraphs: [
-            "В некоторых заданиях нужно написать ответ своими словами. Чтобы его проверить, ваш ответ и само задание отправляются в сервис проверки на основе ИИ (Gemini от компании Google). Ваше имя и адрес почты вместе с ними не отправляются."
+            "В некоторых заданиях нужно написать ответ своими словами. Чтобы его проверить, ваш ответ и само задание отправляются в сервис на основе ИИ: ChatGPT компании OpenAI или Gemini компании Google. Ваше имя и адрес почты вместе с ними не отправляются.",
+            "Если под ошибкой нажать «Объяснить с помощью ИИ», задание, верный ответ, ваш ответ и всё, что вы затем напишете, отправляются в ChatGPT компании OpenAI. Ваше имя, адрес почты и аккаунт не отправляются, поэтому, пожалуйста, не пишите ничего личного. Написанное вами сначала проверяется на вредное содержание. Мы просим OpenAI не сохранять переписку в своей истории и сами её не храним, но OpenAI может хранить запросы ограниченное время для проверки на злоупотребления."
           ]
         },
         {
@@ -316,9 +319,10 @@ export const legalTexts: Record<Language, LegalTexts> = {
           ]
         },
         {
-          heading: "Yazılı cavablar və süni intellektlə yoxlama",
+          heading: "Yazılı cavablar və süni intellekt",
           paragraphs: [
-            "Bəzi suallarda cavabı öz sözlərinizlə yazmaq lazımdır. Onu yoxlamaq üçün cavabınız və sualın özü süni intellektlə yoxlama xidmətinə (Google şirkətinin Gemini xidməti) göndərilir. Adınız və e-poçt ünvanınız onlarla birlikdə göndərilmir."
+            "Bəzi suallarda cavabı öz sözlərinizlə yazmaq lazımdır. Onu yoxlamaq üçün cavabınız və sualın özü süni intellekt xidmətinə göndərilir: OpenAI şirkətinin ChatGPT və ya Google şirkətinin Gemini xidmətinə. Adınız və e-poçt ünvanınız onlarla birlikdə göndərilmir.",
+            "Səhvin altında «Süni intellektlə izah et» düyməsini bassanız, sual, onun düzgün cavabı, sizin cavabınız və sonra yazdıqlarınız OpenAI şirkətinin ChatGPT xidmətinə göndərilir. Adınız, e-poçt ünvanınız və hesabınız göndərilmir, ona görə də şəxsi heç nə yazmayın. Yazdıqlarınız əvvəlcə zərərli məzmuna görə yoxlanılır. Biz OpenAI-dan yazışmanı öz tarixçəsində saxlamamağı xahiş edirik və özümüz də onu saxlamırıq, lakin OpenAI sui-istifadəni yoxlamaq üçün sorğuları məhdud müddət saxlaya bilər."
           ]
         },
         {

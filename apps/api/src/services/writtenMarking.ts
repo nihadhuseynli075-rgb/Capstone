@@ -5,11 +5,13 @@ import { isIP, type LookupFunction } from "node:net";
 import { subjectName, topicName } from "@grade9/shared";
 import { env } from "../lib/env";
 import type { AttemptQuestion } from "../repositories/attemptRepository";
+import { OpenAiError, openAiFromEnv, strictObject, type OpenAiClient, type OpenAiPart } from "./openai";
 import { originOf } from "./pictureLinks";
 import { isPublicAddress } from "./publicAddress";
 
 /**
- * Marks written (open-ended) answers with Gemini, acting as a Grade 9 teacher.
+ * Marks written (open-ended) answers with ChatGPT when its key is set, or else
+ * with Gemini, acting as a Grade 9 teacher.
  *
  * Only open-ended questions come here: everything else is marked by exact
  * match in marking.ts. The marker is held to the question's marking guide, the
@@ -257,9 +259,58 @@ function downloadPicture(url: URL, lookup?: LookupFunction): Promise<{ mimeType:
   });
 }
 
+/**
+ * ChatGPT as the marker, taking and giving the same shapes as Gemini, so the
+ * prompt, the checks on the score and the reasons for leaving an answer
+ * unmarked are the same whichever one marks. The model is the one in .env,
+ * not Gemini's.
+ */
+export function openAiMarker(openai: OpenAiClient): MarkerClient {
+  return {
+    async generateContent(_model, request) {
+      const parts = request.contents.flatMap((turn) =>
+        turn.parts.map(
+          (part): OpenAiPart =>
+            "text" in part
+              ? { type: "input_text", text: part.text }
+              : { type: "input_image", image_url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` }
+        )
+      );
+
+      try {
+        const reply = await openai.askForJson({
+          instructions: request.systemInstruction.parts.map((part) => part.text).join("\n"),
+          parts,
+          name: "mark",
+          schema: strictObject(MARK_SCHEMA.properties),
+          maxOutputTokens: 8000
+        });
+        return {
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(reply.value) }] } }],
+          usageMetadata: { promptTokenCount: reply.inputTokens, candidatesTokenCount: reply.outputTokens },
+          modelVersion: reply.model
+        };
+      } catch (error) {
+        if (!(error instanceof OpenAiError)) throw error;
+        if (error.kind === "refused") return { candidates: [{ finishReason: "SAFETY" }] };
+        if (error.kind === "incomplete") return { candidates: [{ finishReason: "MAX_TOKENS" }] };
+        if (error.kind === "unreadable") return { candidates: [{ finishReason: "STOP" }] };
+        if (error.kind === "http") throw new GeminiError(error.status ?? 500, error.message);
+        throw error;
+      }
+    },
+
+    async loadImage(url) {
+      return loadQuestionImage(url);
+    }
+  };
+}
+
 let defaultClient: MarkerClient | null = null;
 
 function clientFromEnv(): MarkerClient | null {
+  const openai = openAiFromEnv();
+  if (openai) return (defaultClient ??= openAiMarker(openai));
   if (!env.geminiApiKey) return null;
   defaultClient ??= geminiClient(env.geminiApiKey, env.geminiBaseUrl);
   return defaultClient;

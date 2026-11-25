@@ -1,5 +1,44 @@
 # Action list
 
+## Session on 25 November 2026
+
+Next session: **Sunday 29 November, 10:30am** (time zone not said on the call).
+
+### Decided
+
+- **Testing is done**: three friends tested. One found nothing to change; the
+  other two asked for the two changes below.
+- **Medium takes easy questions too, and Hard all three levels**, so a level
+  with few questions still makes a whole test.
+- **A pause button on custom tests**, to practise against the clock and still
+  finish every question.
+- **AI is ChatGPT** (Claude is dearer; Cursor is for writing code). It writes
+  new questions, because the bank is small, and explains mistakes.
+
+### Herdy
+
+- [x] Medium and Hard mix in easier questions (25 Nov).
+- [x] Pause on timed custom tests (`0021`, API, web in all three languages).
+- [x] ChatGPT: Explain with AI on the results page, Write with AI in the admin
+      dashboard (saved as drafts), and marking written answers when its key is
+      set. Off until `OPENAI_API_KEY` is set.
+- [ ] **Run `supabase/migrations/0021_pause_custom_tests.sql`** (or
+      `run-all.sql`) on the live project, after deploying the API. Until then
+      pausing says it is not available; everything else works.
+- [ ] Check with OpenAI's under-18 API guidance before turning the key on for
+      students: it expects extra safeguards for minors and, for anyone under 13
+      or the age of digital consent, zero data retention.
+- [ ] Read the new privacy paragraph (English, Russian, Azerbaijani).
+
+### Nihad
+
+- [ ] **Choose the ChatGPT model** and tell Herdy. `OPENAI_MODEL` sets it;
+      blank is `gpt-6-luna`.
+- [ ] **Create the OpenAI account and API key**, and add about $10 of credit.
+- [ ] **Other AI features**, or other improvements, to propose.
+- [ ] **Ask Albina**: marketing session or not, and whether to wrap up or start
+      another project (about 8.5 hours left in the capstone).
+
 ## Session on 18 November 2026
 
 Next session: **Wednesday 25 November, 4:00pm Nihad's time (Baku)**.

@@ -1,0 +1,151 @@
+import { useId, useRef, useState } from "react";
+import type { ExplainTurn } from "@grade9/shared";
+import { explainLimits } from "@grade9/shared";
+import { MathText } from "../../components/MathText";
+import { useLanguage, type TranslationKey } from "../../lib/i18n";
+import { testErrorText } from "../../lib/testText";
+import { ApiError } from "../../services/apiClient";
+import { explainQuestion } from "../../services/testsApi";
+import { fill } from "../friends/fill";
+
+/** A failure to explain, in the site language. The API's own codes are worded here. */
+function explainErrorText(cause: unknown, t: (key: TranslationKey) => string): string {
+  if (cause instanceof ApiError) {
+    if (cause.code === "ai-declined") return t("ai.declined");
+    if (cause.code === "too-many-explanations") return t("ai.tooMany");
+    if (cause.code === "ai-unavailable") return t("ai.unavailable");
+    if (cause.code === "submission-in-progress") return t("test.errStillMarking");
+  }
+  return testErrorText(cause, t, "test.errNotSubmitted");
+}
+
+/** A reply as paragraphs, with the maths in it set out as the question's is. */
+function Reply({ text, subjectId }: { text: string; subjectId?: string }) {
+  const paragraphs = text.split(/\n+/).filter((line) => line.trim().length > 0);
+  return (
+    <div className="ask-ai-reply">
+      {paragraphs.map((line, index) => (
+        <p key={index}>
+          <MathText text={line} subjectId={subjectId} />
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * "Explain with AI" under a mistake (session of 25 Nov 2026): ChatGPT says
+ * what was wrong and why the right answer is right, and the student can ask
+ * about what they still do not follow.
+ *
+ * The exchange is kept here and nowhere else: it goes back with each follow-up
+ * so the reply follows on, and is gone when the page is left.
+ */
+export function AskAi({
+  attemptId,
+  position,
+  number,
+  subjectId
+}: {
+  attemptId: string;
+  position: number;
+  /** The question's number as the page shows it ("Q4"). */
+  number: number;
+  subjectId?: string;
+}) {
+  const { language, t } = useLanguage();
+  const id = useId();
+  const [turns, setTurns] = useState<ExplainTurn[]>([]);
+  const [ask, setAsk] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  // Set as the request goes, ahead of the state, so a second press in the
+  // same moment does not pay for a second reply.
+  const waitingRef = useRef(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function send(question: string) {
+    if (waitingRef.current) return;
+    waitingRef.current = true;
+    setWaiting(true);
+    setError(null);
+    try {
+      const { reply } = await explainQuestion(attemptId, { position, language, question, earlier: turns });
+      setTurns((current) => [...current, { question, reply: reply.slice(0, explainLimits.maxReply) }]);
+      setAsk("");
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      waitingRef.current = false;
+      setWaiting(false);
+    }
+  }
+
+  const started = turns.length > 0;
+  const full = turns.length >= explainLimits.maxTurns;
+
+  return (
+    <div className="ask-ai">
+      {!started && (
+        <button
+          type="button"
+          className="ghost-button ask-ai-open"
+          aria-label={fill(t("ai.explainAria"), { n: String(number) })}
+          aria-disabled={waiting || undefined}
+          onClick={() => void send("")}
+        >
+          {t(waiting ? "ai.thinking" : "ai.explain")}
+        </button>
+      )}
+
+      {/* Polite, so each reply is read out when it arrives. */}
+      <div aria-live="polite">
+        {turns.map((turn, index) => (
+          <div key={index} className="ask-ai-turn">
+            {turn.question && (
+              <p className="ask-ai-question">
+                <strong>{t("ai.you")} </strong>
+                {turn.question}
+              </p>
+            )}
+            <Reply text={turn.reply} subjectId={subjectId} />
+          </div>
+        ))}
+        {started && <p className="ask-ai-note">{t("ai.note")}</p>}
+        {started && full && <p className="ask-ai-note">{t("ai.full")}</p>}
+      </div>
+
+      {error !== null && (
+        <p className="error-banner" role="alert">
+          {explainErrorText(error, t)}
+        </p>
+      )}
+
+      {started && !full && (
+        <form
+          className="ask-ai-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (ask.trim()) void send(ask.trim());
+          }}
+        >
+          <label htmlFor={`${id}-ask`}>{t("ai.askLabel")}</label>
+          <div className="ask-ai-row">
+            <input
+              id={`${id}-ask`}
+              type="text"
+              value={ask}
+              maxLength={explainLimits.maxQuestion}
+              placeholder={t("ai.askPlaceholder")}
+              autoComplete="off"
+              onChange={(event) => setAsk(event.currentTarget.value)}
+            />
+            <button type="submit" className="ghost-button" disabled={!ask.trim()} aria-disabled={waiting || undefined}>
+              {t(waiting ? "ai.thinking" : "ai.send")}
+            </button>
+          </div>
+          <p className="ask-ai-note">{t("ai.privacy")}</p>
+        </form>
+      )}
+    </div>
+  );
+}

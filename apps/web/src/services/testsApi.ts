@@ -3,7 +3,9 @@ import type {
   CustomDifficulty,
   Difficulty,
   DifficultyMode,
+  ExplainTurn,
   MockTest,
+  PauseState,
   QuestionReview,
   ReportReason,
   Sector,
@@ -242,19 +244,52 @@ export interface HandedIn {
  * guest key left is therefore tried once more as the account, which settles it
  * either way.
  */
-export async function submitTest(
+export function submitTest(
   attemptId: string,
   answers: SubmittedAnswer[],
   timeTakenSeconds: number
 ): Promise<HandedIn> {
-  const send = async (studentKey: string, token?: string): Promise<HandedIn> => ({
+  return asPaperOwner(async (studentKey, token) => ({
     result: await apiRequest<TestResult>(`/api/tests/${attemptId}/submit`, {
       method: "POST",
       body: { studentKey, answers, timeTakenSeconds },
       token
     }),
     studentKey
-  });
+  }));
+}
+
+/**
+ * Stops a timed custom test's clock, or starts it again. Sent as whoever the
+ * paper belongs to, as handing it in is: a student who signs in part way
+ * through still has a paper that is the guest's for a moment.
+ */
+export function setTestPaused(attemptId: string, paused: boolean): Promise<PauseState> {
+  return asPaperOwner((studentKey, token) =>
+    apiRequest<PauseState>(`/api/tests/${encodeURIComponent(attemptId)}/${paused ? "pause" : "resume"}`, {
+      method: "POST",
+      body: { studentKey },
+      token
+    })
+  );
+}
+
+/** Asks ChatGPT about a question of a handed-in paper: an explanation, or a follow-up to one. */
+export function explainQuestion(
+  attemptId: string,
+  request: { position: number; language: SiteLanguage; question: string; earlier: ExplainTurn[] }
+): Promise<{ reply: string }> {
+  return asPaperOwner((studentKey, token) =>
+    apiRequest<{ reply: string }>(`/api/tests/${encodeURIComponent(attemptId)}/explain`, {
+      method: "POST",
+      body: { studentKey, ...request },
+      token
+    })
+  );
+}
+
+/** Sends a request about a paper as the account, or as the guest it still belongs to (see submitTest). */
+async function asPaperOwner<T>(send: (studentKey: string, token?: string) => Promise<T>): Promise<T> {
   const asAccount = () => asStudent(({ studentKey, token }) => send(studentKey, token));
 
   try {
@@ -299,6 +334,8 @@ export async function fetchHistory(): Promise<AttemptSummary[]> {
 
 export interface PastAttempt {
   attemptId: string;
+  /** Whether the student can ask ChatGPT about a mistake (absent from an older API). */
+  aiExplain?: boolean;
   settings: TestSettings;
   score: number;
   totalMarks: number;

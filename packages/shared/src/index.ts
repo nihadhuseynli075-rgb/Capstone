@@ -229,6 +229,36 @@ export const difficultyPresets: Record<Difficulty, DifficultyPreset> = {
 };
 
 /**
+ * How much of a preset test each level of question is meant to fill.
+ *
+ * A preset used to draw only its own level, so a Hard test of a bank with two
+ * hard questions was two questions long. Nihad's testers asked for Medium to
+ * take easy questions too, and Hard all three (session of 25 Nov 2026), which
+ * is also how a real paper is made up. The test's own level still comes first:
+ * it has the largest share, and what one level cannot fill goes to the hardest
+ * level that can (see takeMixed in the API's mockTestGenerator).
+ */
+export const difficultyMix: Record<Difficulty, Readonly<Partial<Record<Difficulty, number>>>> = {
+  easy: { easy: 1 },
+  medium: { medium: 0.6, easy: 0.4 },
+  hard: { hard: 0.5, medium: 0.3, easy: 0.2 }
+};
+
+/** Every level of question, hardest first: the order a shortfall is filled in. */
+export const difficultiesHardestFirst: readonly Difficulty[] = ["hard", "medium", "easy"];
+
+/**
+ * The levels of question a test draws from, hardest first. Every level is the
+ * answer for a mixed custom test. A custom test of one level keeps to exactly
+ * that level: choosing it there is how a student practises it on its own.
+ */
+export function levelsDrawn(mode: DifficultyMode, customDifficulty?: CustomDifficulty): readonly Difficulty[] {
+  if (mode !== "custom") return difficultiesHardestFirst.filter((level) => difficultyMix[mode][level] !== undefined);
+  if (customDifficulty === undefined || customDifficulty === "mixed") return difficultiesHardestFirst;
+  return [customDifficulty];
+}
+
+/**
  * How a difficulty and a question type are written for people: the builder's
  * own words. Printing the ids and leaving the stylesheet to capitalise them
  * also capitalised every word around them, so "Probability and Statistics"
@@ -502,6 +532,27 @@ export function timeForServed(limitMinutes: number | null, served: number, reque
   return Math.min(limitMinutes, Math.max(customLimits.minMinutes, scaled));
 }
 
+/**
+ * Whether a test's clock can be paused: a timed custom test the student built
+ * themselves (Nihad's tester, 25 Nov 2026). A preset stands in for the real
+ * exam, whose clock does not stop, and a student-made test keeps the time its
+ * maker gave it. An untimed test has no clock to pause. Shared, so the exam
+ * page only offers what the API will do.
+ */
+export function canPause(
+  settings: Pick<TestSettings, "difficultyMode" | "timeLimitMinutes">,
+  studentTestId?: string | null
+): boolean {
+  return settings.difficultyMode === "custom" && settings.timeLimitMinutes !== null && !studentTestId;
+}
+
+/** Where a paper's clock stands after it is paused or started again. */
+export interface PauseState {
+  paused: boolean;
+  /** Whole seconds of every finished pause so far, by the server's clock. */
+  pausedSeconds: number;
+}
+
 /** The most papers one test can cover: a full mock's subjects. */
 export const maxPapers = Math.max(...Object.values(sectorSubjects).map((subjects) => subjects.length));
 
@@ -755,6 +806,8 @@ export interface AttemptComparison {
 
 export interface TestResult {
   attemptId: string;
+  /** Whether the student can ask ChatGPT about a mistake. Absent from an API that predates it. */
+  aiExplain?: boolean;
   /** Marks earned, not questions answered correctly. */
   score: number;
   /**
@@ -1307,6 +1360,50 @@ export const studentTestLimits = {
   maxExplanation: 2000,
   maxMinutes: 180
 } as const;
+
+// ---------------------------------------------------------------------------
+// ChatGPT: explaining a mistake, and writing questions (25 Nov 2026)
+// ---------------------------------------------------------------------------
+
+/** One thing the student asked about a mistake, and the reply. The first explanation has no question. */
+export interface ExplainTurn {
+  question: string;
+  reply: string;
+}
+
+/**
+ * Limits on asking about a mistake, read by the API and the results page. The
+ * turns go back with every follow-up, so they are capped: each one is paid for.
+ */
+export const explainLimits = {
+  maxQuestion: 300,
+  /** Replies one question can have, the first explanation included. */
+  maxTurns: 5,
+  maxReply: 3000
+} as const;
+
+/** What the admin asks for when having questions written. */
+export interface AiQuestionRequest {
+  subjectId: string;
+  topicId: string;
+  difficulty: Difficulty;
+  type: StudentQuestionType;
+  count: number;
+  /** Anything more to go by, or blank. */
+  note: string;
+}
+
+/**
+ * The source an AI-written question is saved with, which says for as long as
+ * it is in the bank where it came from, and whether solving it a second time
+ * without the key came to the same answer.
+ */
+export const aiQuestionSource = {
+  confirmed: "AI-generated",
+  unconfirmed: "AI-generated, answer not confirmed"
+} as const;
+
+export const aiQuestionLimits = { minCount: 1, maxCount: 10, maxNote: 500 } as const;
 
 /** Why a question was reported. */
 export type ReportReason = "wrong-answer" | "no-correct-answer" | "impossible" | "unclear" | "other";

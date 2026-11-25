@@ -55,11 +55,14 @@ dashboard shows a banner, so this is never a silent surprise.
    made from the moment it runs give their year of birth, and accounts made
    before it are left as they are. Deploy the API before running either.
    `0020` adds tests that students make themselves and the reported
-   questions the admin dashboard lists.) If `0001`-`0017` are already in,
+   questions the admin dashboard lists. `0021` lets a timed custom test be
+   paused.) If `0001`-`0017` are already in,
    running
    [`0018_private_avatars.sql`](supabase/migrations/0018_private_avatars.sql),
-   [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql) and then
+   [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql),
    [`0020_student_tests_and_reports.sql`](supabase/migrations/0020_student_tests_and_reports.sql)
+   and then
+   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql)
    on their own is enough.
 6. Under **Authentication → Providers**, make sure Email is enabled. Google is
    optional and has its own steps, below.
@@ -269,12 +272,12 @@ column format.
 ## Written answers, marked by AI
 
 Open-ended questions (a picture story, "explain this in your own words") are
-marked by Gemini (gemini-3.8-flash) acting as a strict Grade 9 teacher: it marks only against the
+marked by ChatGPT, or by Gemini (gemini-3.8-flash) when only its key is set, acting as a strict Grade 9 teacher: it marks only against the
 question's marking guide, which lives in the question's answer field, and gives
 the student two to four sentences of feedback in the question's language. The
 prompt and the call are in `apps/api/src/services/writtenMarking.ts`.
 
-It needs `GEMINI_API_KEY` in `.env`. Without it, written questions are never
+It needs `OPENAI_API_KEY` or `GEMINI_API_KEY` in `.env`. Without it, written questions are never
 put in a test, so no one sits a question that cannot be marked. If the marker
 cannot be reached when a paper is handed in, that answer is left out of the
 score rather than counted wrong. A paper where nothing at all could be marked
@@ -283,7 +286,7 @@ chart, comparisons and friends' figures rather than counted as 0%.
 
 Marking is paid per answer and needs no account, so it is limited: 30 written
 answers an hour per student and 300 per address (see Hosting). Answers over
-the limit are left unmarked, the same way as when Gemini is down; the paper is
+the limit are left unmarked, the same way as when the marker is down; the paper is
 still accepted. Nothing else in the app calls the AI.
 
 ## Testing

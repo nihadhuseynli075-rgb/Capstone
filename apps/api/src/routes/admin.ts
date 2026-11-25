@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { PassageDraft, QuestionDraft, QuestionReport } from "@grade9/shared";
+import type { PassageDraft, QuestionDraft, QuestionReport, StudentQuestionType } from "@grade9/shared";
 import {
+  aiQuestionLimits,
   decodeAnswerSet,
   markLimits,
   paperYearLimits,
@@ -9,11 +10,12 @@ import {
   questionTypes,
   repeatedOption,
   siteLanguages,
+  studentQuestionTypes,
   subjects,
   testScopeLimits
 } from "@grade9/shared";
 import { bearerToken } from "../lib/bearerToken";
-import { env, storageMode, writtenMarkingEnabled } from "../lib/env";
+import { aiEnabled, env, storageMode, writtenMarkingEnabled } from "../lib/env";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
 import { login, logout, requireAdmin } from "../modules/admin/adminAuth";
 import {
@@ -33,7 +35,10 @@ import {
   savePassagesByRef,
   updatePassage
 } from "../repositories/passageRepository";
+import { writeQuestions } from "../services/aiQuestions";
 import { createLoginLimiter } from "../services/loginLimiter";
+import { OpenAiError, openAiFromEnv } from "../services/openai";
+import { createRateLimiter } from "../services/rateLimiter";
 import { checkPictureLink, originOf, quotedLink, type PictureLinkProblem, type PictureLinkRules } from "../services/pictureLinks";
 import { imageUploadSchema, storeQuestionImage } from "../services/questionImages";
 import { getReport, listReports, setReportStatus, type StoredReport } from "../repositories/reportRepository";
@@ -328,7 +333,9 @@ adminRouter.get("/questions", requireAdmin, async (request, response, next) => {
       storageMode,
       usingDefaultPassword: env.adminPasswordIsDefault,
       // Without the AI marker, written questions are kept out of tests.
-      writtenMarking: writtenMarkingEnabled
+      writtenMarking: writtenMarkingEnabled,
+      // Whether the Write with AI tab can be used, and with which model.
+      ai: aiEnabled ? { model: env.openaiModel } : null
     });
   } catch (error) {
     next(error);
@@ -364,6 +371,85 @@ adminRouter.post("/questions", requireAdmin, async (request, response, next) => 
     const [question] = await createQuestions([parsed.data as QuestionDraft]);
     response.status(201).json({ question });
   } catch (error) {
+    next(error);
+  }
+});
+
+const aiQuestionSchema = z.object({
+  subjectId: z
+    .string({ required_error: unknownSubject, invalid_type_error: unknownSubject })
+    .refine((id) => subjectIds.includes(id), { message: unknownSubject }),
+  topicId: z
+    .string()
+    .trim()
+    .min(1, "A topic is required.")
+    .max(testScopeLimits.maxIdLength, `A topic can be at most ${testScopeLimits.maxIdLength} characters.`),
+  difficulty: z.enum(["easy", "medium", "hard"]),
+  type: z.enum(studentQuestionTypes as [StudentQuestionType, ...StudentQuestionType[]]),
+  count: z.number().int().min(aiQuestionLimits.minCount).max(aiQuestionLimits.maxCount),
+  note: z.string().trim().max(aiQuestionLimits.maxNote).default("")
+});
+
+/**
+ * Batches an hour. Each is two paid requests, and the dashboard's password is
+ * shared, so this keeps a slip (or a stolen password) from spending the credit.
+ */
+const aiQuestionLimiter = createRateLimiter({ maxRequests: 20, windowMs: 60 * 60 * 1000 });
+
+/**
+ * Has ChatGPT write questions, kept as drafts (session of 25 Nov 2026). A
+ * draft is in no test until an admin opens it, checks it and saves it.
+ */
+adminRouter.post("/questions/generate", requireAdmin, async (request, response, next) => {
+  const openai = openAiFromEnv();
+  if (!openai) {
+    return response.status(503).json({ message: "ChatGPT is not set up. Add OPENAI_API_KEY to the API's settings and restart it." });
+  }
+
+  const parsed = aiQuestionSchema.safeParse(request.body);
+  if (!parsed.success) {
+    return response.status(400).json({ message: parsed.error.issues[0]?.message ?? "Those choices are not valid." });
+  }
+
+  const waitMs = aiQuestionLimiter.take("admin");
+  if (waitMs > 0) {
+    const minutes = Math.ceil(waitMs / 60_000);
+    response.setHeader("Retry-After", String(Math.ceil(waitMs / 1000)));
+    return response.status(429).json({
+      message: `A lot of questions have been written in the last hour. Wait ${minutes} minute${minutes === 1 ? "" : "s"}, then try again.`
+    });
+  }
+
+  try {
+    const { subjectId, topicId } = parsed.data;
+    // Drafts too: one written a moment ago must not be written again.
+    const bank = await listQuestions({ subjectId, topicIds: [topicId] });
+    const { questions, dropped } = await writeQuestions(
+      parsed.data,
+      bank,
+      (draft) => questionSchema.safeParse(draft).success,
+      openai
+    );
+
+    const { created } = await saveImportedQuestions(
+      questions.map(({ draft }) => ({ draft, status: "draft" as const, subtopic: null, externalRef: null }))
+    );
+    response.status(201).json({ questions: created, dropped });
+  } catch (error) {
+    if (error instanceof OpenAiError) {
+      console.error(`[ai] No questions written (${error.kind}${error.status ? ` ${error.status}` : ""}):`, error.message);
+      const message =
+        error.status === 401 || error.status === 403
+          ? "OpenAI refused the API key. Check OPENAI_API_KEY."
+          : error.status === 404
+            ? `OpenAI does not have the model "${env.openaiModel}". Check OPENAI_MODEL.`
+            : error.message.includes("insufficient_quota")
+              ? "The OpenAI account has no credit left. Top it up, then try again."
+              : error.kind === "refused"
+                ? "ChatGPT declined to write that. Change the note and try again."
+                : "ChatGPT did not answer properly. Try again, or ask for fewer questions.";
+      return response.status(502).json({ message });
+    }
     next(error);
   }
 });

@@ -266,9 +266,13 @@ const SCHEMA = {
       submitted_at: column("timestamptz"),
       total_marks: column("int"),
       // 0020. The student-made test the attempt sat, if any.
-      student_test_id: column("uuid")
+      student_test_id: column("uuid"),
+      // 0021. When the clock was paused, and the seconds of every finished pause.
+      paused_at: column("timestamptz"),
+      paused_seconds: column("int", { notNull: true, default: () => 0 })
     },
     checks: [
+      ["test_attempts_paused_seconds_check", (row) => row.paused_seconds >= 0],
       [
         "test_attempts_difficulty_mode_check",
         (row) => oneOf(["easy", "medium", "hard", "custom"])(row.difficulty_mode)

@@ -1,7 +1,8 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { MockTest, QuestionType, ReportReason, Sector, TestResult, TestSettings } from "@grade9/shared";
+import type { MockTest, PauseState, QuestionType, ReportReason, Sector, TestResult, TestSettings } from "@grade9/shared";
 import {
+  canPause,
   customDifficulties,
   customLimits,
   fullMockId,
@@ -10,6 +11,7 @@ import {
   reportReasons,
   sectors,
   difficultyPresets,
+  explainLimits,
   handInLimits,
   maxPapers,
   resolveSettings,
@@ -26,12 +28,21 @@ import {
   createAttempt,
   getAttempt,
   isMidSave,
-  listAttempts
+  listAttempts,
+  pauseAttempt,
+  PauseUnavailableError,
+  resumeAttempt
 } from "../repositories/attemptRepository";
+import { pausedSecondsAfter, secondsRun } from "../services/attemptClock";
 import { compareToPrevious, markAttempt, resolveAnswers, writtenAnswersToMark } from "../services/marking";
 import { generateMockTest, toAttemptQuestion, toExamQuestion } from "../services/mockTestGenerator";
+import { aiEnabled, env } from "../lib/env";
+import { examPassages } from "../repositories/passageRepository";
+import { getQuestion } from "../repositories/questionRepository";
+import { explainMistake } from "../services/aiExplain";
+import { OpenAiError, openAiFromEnv } from "../services/openai";
 import { createRateLimiter } from "../services/rateLimiter";
-import { markWrittenAnswers } from "../services/writtenMarking";
+import { loadQuestionImage, markWrittenAnswers } from "../services/writtenMarking";
 import {
   canClaimFrom,
   canUseStudentKey,
@@ -477,11 +488,8 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
     // The countdown in the browser is a convenience, not a control: a student
     // can pause it, change the clock or simply come back tomorrow. The server
     // holds the only figure that matters, measured from when the test was
-    // generated.
-    const elapsedSeconds = Math.max(
-      0,
-      Math.round((Date.now() - new Date(attempt.createdAt).getTime()) / 1000)
-    );
+    // generated, less any time it was paused through the pause route below.
+    const elapsedSeconds = secondsRun(attempt, Date.now());
 
     const limitMinutes = attempt.settings.timeLimitMinutes;
 
@@ -568,6 +576,7 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
 
       const result: TestResult = {
         attemptId: attempt.id,
+        aiExplain: aiEnabled,
         score: marked.score,
         totalMarks: marked.totalMarks,
         totalQuestions: marked.totalQuestions,
@@ -596,6 +605,82 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
     next(error);
   }
 });
+
+/**
+ * Pauses and restarts one student may make in ten minutes. Each is one small
+ * write, and nobody practising needs one every ten seconds.
+ */
+const pauseLimiter = createRateLimiter({ maxRequests: 60, windowMs: 10 * 60 * 1000 });
+
+const pauseSchema = z.object({ studentKey: studentKeySchema });
+
+/**
+ * Pauses a timed custom test, or starts its clock again.
+ *
+ * Both answer with where the clock now stands, whether or not this request
+ * changed it, so a press whose answer was lost can simply be made again: the
+ * browser takes the figures it is given rather than keeping its own count.
+ */
+for (const action of ["pause", "resume"] as const) {
+  testsRouter.post(`/:attemptId/${action}`, async (request, response, next) => {
+    const parsed = pauseSchema.safeParse(request.body);
+    if (!parsed.success) return response.status(400).json({ message: "That request is not valid." });
+    const { studentKey } = parsed.data;
+
+    try {
+      if (!(await canUseStudentKey(request, studentKey, { writing: true }))) {
+        return response.status(401).json({ message: "Sign in again to continue." });
+      }
+
+      const attempt = await getAttempt(String(request.params.attemptId));
+      if (!attempt) return response.status(404).json({ message: "That test could not be found." });
+      if (attempt.studentKey !== studentKey) {
+        return response.status(403).json({ code: "not-yours", message: "That test belongs to a different student." });
+      }
+      if (submissionsInFlight.has(attempt.id) || isMidSave(attempt)) {
+        return response.status(409).json(submissionInProgress);
+      }
+      if (attempt.submittedAt) return response.status(409).json(alreadySubmitted);
+      if (!canPause(attempt.settings, attempt.studentTestId)) {
+        return response.status(409).json({ code: "not-pausable", message: "Only a timed custom test can be paused." });
+      }
+      // Counted once the paper is known to be the student's own, so nobody
+      // else can use their allowance up.
+      if (pauseLimiter.take(studentKey) > 0) {
+        return response.status(429).json({
+          code: "too-many-pauses",
+          message: "You have paused many times in the last few minutes. Wait a moment, then try again."
+        });
+      }
+
+      const now = Date.now();
+
+      if (action === "pause" && attempt.pausedAt === null) {
+        // A clock that has run out cannot be stopped: pausing in the grace
+        // period would hold a finished paper open for as long as anyone liked.
+        if (secondsRun(attempt, now) >= (attempt.settings.timeLimitMinutes ?? 0) * 60) {
+          return response.status(409).json({ code: "time-expired", message: "The time limit for this test has run out." });
+        }
+        await pauseAttempt(attempt.id, new Date(now));
+      }
+      if (action === "resume" && attempt.pausedAt !== null) {
+        await resumeAttempt(attempt.id, attempt.pausedAt, pausedSecondsAfter(attempt, now));
+      }
+
+      // Read again rather than assumed: another request may have won.
+      const after = (await getAttempt(attempt.id)) ?? attempt;
+      if (after.submittedAt) return response.status(409).json(alreadySubmitted);
+      const state: PauseState = { paused: after.pausedAt !== null, pausedSeconds: after.pausedSeconds };
+      response.json(state);
+    } catch (error) {
+      if (error instanceof PauseUnavailableError) {
+        console.warn(`[tests] ${error.message}`);
+        return response.status(503).json({ code: "pause-unavailable", message: "Tests cannot be paused just now." });
+      }
+      next(error);
+    }
+  });
+}
 
 /**
  * Moves a guest's attempts onto a signed-in account.
@@ -711,6 +796,7 @@ testsRouter.get("/attempts/:attemptId", async (request, response, next) => {
 
     response.json({
       attemptId: attempt.id,
+      aiExplain: aiEnabled,
       settings: attempt.settings,
       score: attempt.score ?? 0,
       totalMarks:
@@ -846,6 +932,118 @@ testsRouter.post("/:attemptId/report", async (request, response, next) => {
     }
     response.status(201).json({ reported: true });
   } catch (error) {
+    next(error);
+  }
+});
+
+const explainSchema = z.object({
+  studentKey: studentKeySchema,
+  position: z.number().int().min(0),
+  language: z.enum(siteLanguages).default("en"),
+  // Blank asks for the explanation itself; anything else is a follow-up.
+  question: z.string().trim().max(explainLimits.maxQuestion).default(""),
+  // The exchange so far, kept by the browser rather than stored. Its replies
+  // come back as material to work from, like everything else the browser
+  // sends, so a made-up one changes only that student's own next reply.
+  earlier: z
+    .array(
+      z.object({
+        question: z.string().trim().max(explainLimits.maxQuestion),
+        reply: z.string().trim().min(1).max(explainLimits.maxReply)
+      })
+    )
+    .max(explainLimits.maxTurns - 1)
+    .default([])
+});
+
+/**
+ * Explanations one student, one address and everyone together may ask for.
+ *
+ * Each is a paid call, and a guest key can be made up at will, so a limit per
+ * student alone would limit nothing. The address's covers a computer room, and
+ * the day's total (AI_DAILY_EXPLANATIONS) is the most students can ever spend.
+ */
+const explainPerStudent = createRateLimiter({ maxRequests: 30, windowMs: 60 * 60 * 1000 });
+const explainPerAddress = createRateLimiter({ maxRequests: 150, windowMs: 60 * 60 * 1000 });
+const explainPerDay = createRateLimiter({ maxRequests: env.aiDailyExplanations, windowMs: 24 * 60 * 60 * 1000 });
+
+/**
+ * Explains a question of a handed-in paper, or answers a follow-up about it
+ * (session of 25 Nov 2026). Only the student who sat the paper, and only once
+ * it is handed in, as for a report: by then they have seen the answer key.
+ */
+testsRouter.post("/:attemptId/explain", async (request, response, next) => {
+  const parsed = explainSchema.safeParse(request.body);
+  if (!parsed.success) return response.status(400).json({ message: "That question could not be sent." });
+  const { studentKey, position, language, question: ask, earlier } = parsed.data;
+
+  const unavailable = { code: "ai-unavailable", message: "The AI explanation is not available just now." };
+  const openai = openAiFromEnv();
+  if (!openai) return response.status(503).json(unavailable);
+
+  try {
+    if (!(await canUseStudentKey(request, studentKey, { writing: true }))) {
+      return response.status(401).json({ message: "Sign in again to continue." });
+    }
+
+    const attempt = await getAttempt(request.params.attemptId);
+    if (!attempt) return response.status(404).json({ message: "That test could not be found." });
+    if (attempt.studentKey !== studentKey) {
+      return response.status(403).json({ code: "not-yours", message: "That test belongs to a different student." });
+    }
+    // A hand-in marks the paper submitted before it is done, and can still
+    // fail and reopen it, so until then the key is not for explaining.
+    if (submissionsInFlight.has(attempt.id) || isMidSave(attempt)) {
+      return response.status(409).json(submissionInProgress);
+    }
+    if (!attempt.submittedAt) {
+      return response.status(409).json({ code: "not-submitted", message: "Hand the test in before asking about a question." });
+    }
+
+    const question = attempt.questions.find((item) => item.position === position);
+    if (!question) return response.status(404).json({ message: "That question is not on this test." });
+
+    // The narrowest first, so a student over their own allowance does not eat
+    // into what a whole room, or everyone, shares.
+    if (explainPerStudent.take(studentKey) > 0 || explainPerAddress.take(addressOf(request)) > 0) {
+      return response.status(429).json({
+        code: "too-many-explanations",
+        message: "You have asked for a lot of explanations in the last hour. Wait a while, then try again."
+      });
+    }
+    if (explainPerDay.take("everyone") > 0) {
+      console.warn(`[ai] The day's ${env.aiDailyExplanations} explanations are used up.`);
+      return response.status(503).json(unavailable);
+    }
+
+    // The reading text is not copied onto the attempt, so it comes from the
+    // bank. One that has gone leaves the explanation to say it cannot see it.
+    const passage = await (async () => {
+      if (!question.questionId) return null;
+      const passageId = (await getQuestion(question.questionId))?.passageId;
+      return passageId ? ((await examPassages([passageId])).get(passageId) ?? null) : null;
+    })().catch((error: unknown) => {
+      console.error("[ai] A question's reading text could not be read:", error);
+      return null;
+    });
+
+    const explained = await explainMistake(
+      question,
+      { ask, earlier, language, passage, loadImage: loadQuestionImage },
+      openai
+    );
+    if ("declined" in explained) {
+      return response.status(422).json({ code: "ai-declined", message: "That could not be answered here." });
+    }
+    response.json({ reply: explained.reply });
+  } catch (error) {
+    if (error instanceof OpenAiError) {
+      if (error.kind === "refused") {
+        return response.status(422).json({ code: "ai-declined", message: "That could not be answered here." });
+      }
+      console.error(`[ai] No explanation (${error.kind}${error.status ? ` ${error.status}` : ""}):`, error.message);
+      return response.status(503).json(unavailable);
+    }
     next(error);
   }
 });

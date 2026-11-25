@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import type { BankQuestion, Difficulty } from "@grade9/shared";
+import { levelsDrawn } from "@grade9/shared";
 import { fullMockId, fullMockSector, resolveSettings, subjectName, subjectsCovered, timeForServed } from "@grade9/shared";
-import { shareQuestions } from "./mockTestGenerator";
+import { mixTargets, shareQuestions, takeMixed } from "./mockTestGenerator";
 
 describe("a full mock's share of each subject", () => {
   test("is even when every subject has enough", () => {
@@ -81,5 +83,77 @@ describe("a test the bank could not fill", () => {
   test("never drops below the shortest timer, and untimed stays untimed", () => {
     assert.equal(timeForServed(30, 1, 25), 5);
     assert.equal(timeForServed(null, 3, 25), null);
+  });
+});
+
+let counter = 0;
+function single(difficulty: Difficulty): BankQuestion[] {
+  counter += 1;
+  return [{ id: `q${counter}`, difficulty } as BankQuestion];
+}
+const units = (counts: Partial<Record<Difficulty, number>>) =>
+  (Object.entries(counts) as Array<[Difficulty, number]>).flatMap(([level, count]) =>
+    Array.from({ length: count }, () => single(level))
+  );
+function tally(questions: BankQuestion[]): Record<Difficulty, number> {
+  const counts = { easy: 0, medium: 0, hard: 0 };
+  for (const question of questions) counts[question.difficulty] += 1;
+  return counts;
+}
+
+describe("the levels a test draws from", () => {
+  test("Easy its own, Medium easy too, Hard all three", () => {
+    assert.deepEqual(levelsDrawn("easy"), ["easy"]);
+    assert.deepEqual(levelsDrawn("medium"), ["medium", "easy"]);
+    assert.deepEqual(levelsDrawn("hard"), ["hard", "medium", "easy"]);
+  });
+
+  test("a custom test draws from all of them, or keeps to the one chosen", () => {
+    assert.deepEqual(levelsDrawn("custom"), ["hard", "medium", "easy"]);
+    assert.deepEqual(levelsDrawn("custom", "mixed"), ["hard", "medium", "easy"]);
+    assert.deepEqual(levelsDrawn("custom", "medium"), ["medium"]);
+  });
+});
+
+describe("how a preset test is made up", () => {
+  test("each level has its share, and rounding goes to the test's own", () => {
+    assert.deepEqual(mixTargets("hard", 50), { hard: 25, medium: 15, easy: 10 });
+    assert.deepEqual(mixTargets("medium", 25), { hard: 0, medium: 15, easy: 10 });
+    assert.deepEqual(mixTargets("hard", 10), { hard: 5, medium: 3, easy: 2 });
+    assert.deepEqual(mixTargets("hard", 3), { hard: 3, medium: 0, easy: 0 });
+    for (let count = 1; count <= 150; count += 1) {
+      for (const mode of ["easy", "medium", "hard"] as const) {
+        const { easy, medium, hard } = mixTargets(mode, count);
+        assert.equal(easy + medium + hard, count);
+      }
+    }
+  });
+
+  test("a full bank gives exactly the shares", () => {
+    assert.deepEqual(tally(takeMixed(units({ easy: 60, medium: 60, hard: 60 }), 50, "hard")), { hard: 25, medium: 15, easy: 10 });
+    assert.deepEqual(tally(takeMixed(units({ easy: 60, medium: 60 }), 25, "medium")), { hard: 0, medium: 15, easy: 10 });
+  });
+
+  test("two hard questions still make a whole Hard test, with both of them in it", () => {
+    const paper = takeMixed(units({ easy: 60, medium: 60, hard: 2 }), 50, "hard");
+    assert.equal(paper.length, 50);
+    // The missing hard ones are made up from medium, the next hardest.
+    assert.deepEqual(tally(paper), { hard: 2, medium: 38, easy: 10 });
+  });
+
+  test("no question is taken twice, and a short bank gives all it has", () => {
+    const paper = takeMixed(units({ easy: 4, medium: 3, hard: 2 }), 50, "hard");
+    assert.equal(paper.length, 9);
+    assert.equal(new Set(paper.map((question) => question.id)).size, 9);
+  });
+
+  test("a passage's questions stay together, in order, even when one share cuts it short", () => {
+    const passage = [1, 2, 3, 4].map((n) => ({ id: `p${n}`, difficulty: "medium", passageId: "p", passageOrder: n }) as BankQuestion);
+    for (let round = 0; round < 30; round += 1) {
+      const ids = takeMixed([passage, ...units({ easy: 1 })], 5, "medium").map((question) => question.id);
+      assert.equal(ids.length, 5);
+      const at = ids.indexOf("p1");
+      assert.deepEqual(ids.slice(at, at + 4), ["p1", "p2", "p3", "p4"]);
+    }
   });
 });
