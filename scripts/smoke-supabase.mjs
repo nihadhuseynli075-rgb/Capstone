@@ -90,6 +90,20 @@ async function startFakeMarker() {
     request.on("end", () => {
       const body = JSON.parse(raw || "{}");
       requests.push({ path: request.url, headers: request.headers, body });
+
+      // Since 29 Nov 2026 every AI feature can run on Gemini, not only
+      // marking. An explanation and a moderation check are told apart by the
+      // schema they ask for.
+      const wants = body.generationConfig?.responseJsonSchema?.properties ?? {};
+      const reply = (value) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: JSON.stringify(value) }] } }] }));
+      };
+      if ("flagged" in wants) {
+        return reply({ flagged: JSON.stringify(body.contents).includes("FLAG ME") });
+      }
+      if ("reply" in wants) return reply({ reply: "Fake Gemini explanation." });
+
       const text = body.contents?.[0]?.parts?.at(-1)?.text ?? "";
       const answer = /<student_answer>\n([\s\S]*?)\n<\/student_answer>/.exec(text)?.[1] ?? "";
 
@@ -3557,9 +3571,10 @@ async function main() {
 
       const offListing = await call("/api/admin/questions?search=zzzz-none", { token: adminToken });
       const onListing = await ai("/api/admin/questions?search=zzzz-none", { token: aiToken });
+      // The first API has only a Gemini key; this one has both, and ChatGPT wins.
       check(
-        "the dashboard is told whether ChatGPT is set up, and which model",
-        offListing.body.ai === null && onListing.body.ai?.model === "smoke-model",
+        "the dashboard is told which AI is set up: ChatGPT first, otherwise Gemini",
+        offListing.body.ai?.model === "gemini-3.8-flash" && onListing.body.ai?.model === "smoke-model",
         JSON.stringify([offListing.body.ai, onListing.body.ai])
       );
 
@@ -3568,8 +3583,13 @@ async function main() {
       const write = (body, token = aiToken) => ai("/api/admin/questions/generate", { method: "POST", token, body });
       check("writing questions needs the admin", (await write(askFor, "nobody")).status === 401);
       check("and a sensible request", (await write({ ...askFor, count: 50 })).status === 400);
+      const geminiBeforeWrite = marker.requests.length;
       const offWrite = await call("/api/admin/questions/generate", { method: "POST", token: adminToken, body: askFor });
-      check("without a key it says ChatGPT is not set up", offWrite.status === 503, `got ${offWrite.status}`);
+      check(
+        "with only a Gemini key, Gemini is asked to write them",
+        offWrite.status !== 503 && marker.requests.length > geminiBeforeWrite,
+        `got ${offWrite.status}`
+      );
 
       const wrote = await write(askFor);
       const writtenRows = wrote.body.questions ?? [];
@@ -3618,15 +3638,20 @@ async function main() {
       check("the result says mistakes can be explained", aiResult.body.aiExplain === true, JSON.stringify(aiResult.body).slice(0, 200));
       const aiReopened = await ai(`/api/tests/attempts/${aiTest.id}?studentKey=${aiKey}`);
       const offReopened = await call(`/api/tests/attempts/${aiTest.id}?studentKey=${aiKey}`);
-      check("so does the reopened one, and not without a key", aiReopened.body.aiExplain === true && offReopened.body.aiExplain === false);
+      check("so does the reopened one, with ChatGPT or with Gemini", aiReopened.body.aiExplain === true && offReopened.body.aiExplain === true);
 
       const otherExplain = await explain({}, randomUUID());
       check("only its own student may ask", otherExplain.status === 403, `got ${otherExplain.status}`);
       const offExplain = await call(`/api/tests/${aiTest.id}/explain`, { method: "POST", body: { studentKey: aiKey, position: 0 } });
-      check("without a key it is not available", offExplain.status === 503 && offExplain.body.code === "ai-unavailable", `${offExplain.status}`);
+      check(
+        "with only a Gemini key, Gemini explains it",
+        offExplain.status === 200 && offExplain.body.reply === "Fake Gemini explanation.",
+        `${offExplain.status} ${JSON.stringify(offExplain.body)}`
+      );
 
       const explained = await explain({ language: "az" });
-      const explainCall = openai.requests.at(-1);
+      // The last request to the model itself, not the check on its reply.
+      const explainCall = openai.requests.filter((item) => item.path === "/v1/responses").at(-1);
       check("a mistake is explained", explained.status === 200 && /wrong numbers/.test(explained.body.reply ?? ""), JSON.stringify(explained.body));
       check("in the student's language, from the paper's own question", /Write in Azerbaijani/.test(explainCall.body.input[0].content.at(-1).text));
       check("with nothing that says who the student is", !JSON.stringify(explainCall.body).includes(aiKey));
@@ -3636,7 +3661,13 @@ async function main() {
       const flagged = await explain({ question: "FLAG ME" });
       check("something harmful is turned away", flagged.status === 422 && flagged.body.code === "ai-declined", `${flagged.status}`);
       const aiDown = await explain({ question: "AI DOWN" });
-      check("a failure is said to be one", aiDown.status === 503 && aiDown.body.code === "ai-unavailable", `${aiDown.status}`);
+      check("a failure is said to be one", aiDown.status === 503 && aiDown.body.code === "ai-error", `${aiDown.status} ${aiDown.body.code}`);
+      const aiOut = await explain({ question: "AI LIMIT" });
+      check(
+        "an AI account out of credit is told apart from a failure",
+        aiOut.status === 429 && aiOut.body.code === "ai-limit",
+        `${aiOut.status} ${aiOut.body.code}`
+      );
       const tooLong = await explain({ question: "x".repeat(301) });
       check("a question too long is refused before it is paid for", tooLong.status === 400, `got ${tooLong.status}`);
       await explain({});

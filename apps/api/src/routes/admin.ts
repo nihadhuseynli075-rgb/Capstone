@@ -36,9 +36,10 @@ import {
   updatePassage
 } from "../repositories/passageRepository";
 import { writeQuestions } from "../services/aiQuestions";
-import { checkWrittenMarking, markingProvider } from "../services/writtenMarking";
+import { checkWrittenMarking } from "../services/writtenMarking";
 import { createLoginLimiter } from "../services/loginLimiter";
-import { OpenAiError, openAiFromEnv } from "../services/openai";
+import { aiClientFromEnv, aiModel, aiProvider } from "../services/aiClient";
+import { OpenAiError } from "../services/openai";
 import { createRateLimiter } from "../services/rateLimiter";
 import { checkPictureLink, originOf, quotedLink, type PictureLinkProblem, type PictureLinkRules } from "../services/pictureLinks";
 import { imageUploadSchema, storeQuestionImage } from "../services/questionImages";
@@ -336,9 +337,9 @@ adminRouter.get("/questions", requireAdmin, async (request, response, next) => {
       // Without the AI marker, written questions are kept out of tests.
       writtenMarking: writtenMarkingEnabled,
       // Which service marks them, for the dashboard's AI marking panel.
-      markingProvider: markingProvider(),
+      markingProvider: aiProvider(),
       // Whether the Write with AI tab can be used, and with which model.
-      ai: aiEnabled ? { model: env.openaiModel } : null
+      ai: aiEnabled ? { model: aiModel() ?? "" } : null
     });
   } catch (error) {
     next(error);
@@ -357,7 +358,7 @@ const markingCheckLimiter = createRateLimiter({ maxRequests: 30, windowMs: 60 * 
  * Gemini or ChatGPT accepts it. The listing above only says a key is set.
  */
 adminRouter.post("/marking-check", requireAdmin, async (_request, response, next) => {
-  if (!markingProvider()) {
+  if (!aiProvider()) {
     return response.json({
       provider: null,
       model: null,
@@ -441,9 +442,9 @@ const aiQuestionLimiter = createRateLimiter({ maxRequests: 20, windowMs: 60 * 60
  * draft is in no test until an admin opens it, checks it and saves it.
  */
 adminRouter.post("/questions/generate", requireAdmin, async (request, response, next) => {
-  const openai = openAiFromEnv();
+  const openai = aiClientFromEnv();
   if (!openai) {
-    return response.status(503).json({ message: "ChatGPT is not set up. Add OPENAI_API_KEY to the API's settings and restart it." });
+    return response.status(503).json({ message: "AI is not set up. Add GEMINI_API_KEY to the API's settings and restart it." });
   }
 
   const parsed = aiQuestionSchema.safeParse(request.body);
@@ -478,16 +479,20 @@ adminRouter.post("/questions/generate", requireAdmin, async (request, response, 
   } catch (error) {
     if (error instanceof OpenAiError) {
       console.error(`[ai] No questions written (${error.kind}${error.status ? ` ${error.status}` : ""}):`, error.message);
+      // Worded for whichever service is set up, since either can answer.
+      const gemini = aiProvider() === "gemini";
+      const service = gemini ? "Gemini" : "OpenAI";
+      const keyName = gemini ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
       const message =
-        error.status === 401 || error.status === 403
-          ? "OpenAI refused the API key. Check OPENAI_API_KEY."
+        error.status === 401 || error.status === 403 || (error.status === 400 && /API key/i.test(error.message))
+          ? `${service} refused the API key. Check ${keyName}.`
           : error.status === 404
-            ? `OpenAI does not have the model "${env.openaiModel}". Check OPENAI_MODEL.`
-            : error.message.includes("insufficient_quota")
-              ? "The OpenAI account has no credit left. Top it up, then try again."
+            ? `${service} does not have the model "${aiModel()}".${gemini ? "" : " Check OPENAI_MODEL."}`
+            : error.status === 429 || /insufficient_quota|RESOURCE_EXHAUSTED/.test(error.message)
+              ? `The ${service} usage limit has been reached. Wait, or add billing to the account, then try again.`
               : error.kind === "refused"
-                ? "ChatGPT declined to write that. Change the note and try again."
-                : "ChatGPT did not answer properly. Try again, or ask for fewer questions.";
+                ? "The AI declined to write that. Change the note and try again."
+                : "The AI did not answer properly. Try again, or ask for fewer questions.";
       return response.status(502).json({ message });
     }
     next(error);

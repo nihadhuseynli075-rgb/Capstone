@@ -297,24 +297,32 @@ chart, comparisons and friends' figures rather than counted as 0%.
 Marking is paid per answer and needs no account, so it is limited: 30 written
 answers an hour per student and 300 per address (see Hosting). Answers over
 the limit are left unmarked, the same way as when the marker is down; the paper is
-still accepted. Two other things call ChatGPT, described next.
+still accepted. Two other things use the same AI, described next.
 
-## ChatGPT: explaining a mistake and writing questions
+## AI: explaining a mistake and writing questions
 
-With `OPENAI_API_KEY` set (and `OPENAI_MODEL` to name the model), two more
-things use ChatGPT. Neither is offered without the key.
+Two more things use the AI: ChatGPT when `OPENAI_API_KEY` is set (and
+`OPENAI_MODEL` to name the model), otherwise Gemini (gemini-3.8-flash) when only
+`GEMINI_API_KEY` is (`services/aiClient.ts`). Neither is offered without a key.
+The admin dashboard's AI banner has a **Check it works** button that marks a
+made-up answer with the live key, to see that the service accepts it.
 
 - **Explain with AI.** Under a mistake on a test that has been handed in, a
-  student can ask ChatGPT to explain it and then ask follow-up questions, up to
+  student can ask the AI to explain it and then ask follow-up questions, up to
   five replies for one question. It is sent the question, its answer key, the
   student's answer and what they type, never a name, email, account or guest
-  key, and OpenAI is asked not to store it. What the student typed, and each
-  reply before it is shown, goes through OpenAI's moderation first. The API
+  key (OpenAI is also asked not to store it). What the student typed, and each
+  reply before it is shown, is checked for harmful content first: by OpenAI's
+  moderation, or with Gemini by asking the model and by its own safety filter. The API
   keeps the exchange and counts the replies itself (`services/explainExchanges.ts`),
   and limits how often it is asked: 30 an hour for a student, 150 an hour for an
-  address, and `AI_DAILY_EXPLANATIONS` a day (300 unless set) for everyone. These
-  are counted in memory, so they start again when the API restarts.
-- **Write with AI**, a tab of the admin dashboard, has ChatGPT write draft
+  address, and `AI_DAILY_EXPLANATIONS` a day (300 unless set) for everyone. A
+  student can also have only `AI_STUDENT_DAILY_EXPLANATIONS` different questions
+  explained a day (1 unless set; follow-ups on those are free). These are counted
+  in memory, so they start again when the API restarts. A student is told which
+  it is when no explanation comes: the AI is off, its usage limit is reached, the
+  day's own allowance is used, or something failed.
+- **Write with AI**, a tab of the admin dashboard, has the AI write draft
   questions. They are saved as drafts, which no test serves until an admin opens
   and saves them.
 

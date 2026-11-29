@@ -38,10 +38,10 @@ export function MarkingCheck({ provider }: { provider: "openai" | "gemini" | nul
     <div className={`${tone} marking-check`} role="status" aria-live="polite">
       <div className="marking-check-row">
         <p>
-          <strong>AI marking:</strong>{" "}
+          <strong>AI:</strong>{" "}
           {name
-            ? `written answers are marked by ${name}.`
-            : "no key is set, so written questions are kept out of tests. Add GEMINI_API_KEY to the API's settings and restart it."}
+            ? `${name} marks written answers, explains mistakes and writes questions.`
+            : "no key is set, so written questions are kept out of tests and Explain with AI is off. Add GEMINI_API_KEY to the API's settings and restart it."}
         </p>
         <button type="button" className="ghost-button" onClick={check} disabled={checking}>
           {checking ? "Checking..." : result || error ? "Check again" : "Check it works"}

@@ -17,6 +17,11 @@ function explainErrorText(cause: unknown, t: (key: TranslationKey) => string): s
     // was left and reopened, a question that has had its five says so.
     if (cause.code === "explain-full") return t("ai.full");
     if (cause.code === "ai-unavailable") return t("ai.unavailable");
+    // Told apart so a student (and whoever they show it to) can see whether
+    // the AI's own allowance ran out or something failed (29 Nov 2026).
+    if (cause.code === "ai-limit") return t("ai.limit");
+    if (cause.code === "ai-error") return t("ai.error");
+    if (cause.code === "explain-daily-limit") return t("ai.dailyLimit");
     if (cause.code === "submission-in-progress") return t("test.errStillMarking");
   }
   return testErrorText(cause, t, "test.errNotSubmitted");
@@ -37,7 +42,7 @@ function Reply({ text, subjectId }: { text: string; subjectId?: string }) {
 }
 
 /**
- * "Explain with AI" under a mistake (session of 25 Nov 2026): ChatGPT says
+ * "Explain with AI" under a mistake (session of 25 Nov 2026): the AI (Gemini or ChatGPT) says
  * what was wrong and why the right answer is right, and the student can ask
  * about what they still do not follow.
  *

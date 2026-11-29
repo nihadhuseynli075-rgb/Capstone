@@ -67,6 +67,9 @@ before(async () => {
   await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
   Object.assign(process.env, {
     OPENAI_API_KEY: "test-key",
+    // Two, so a paper's two questions can both be asked about; the limit
+    // itself is tested below.
+    AI_STUDENT_DAILY_EXPLANATIONS: "2",
     OPENAI_BASE_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}`,
     // Blank, not missing: dotenv never overrides a name that is set, so a
     // developer's own .env cannot point this test at a real project.
@@ -116,8 +119,7 @@ const question = (position: number): AttemptQuestion => ({
 });
 
 /** A handed-in paper of two questions, both answered wrongly, owned by a fresh guest. */
-async function handedIn(): Promise<{ attemptId: string; studentKey: string }> {
-  const studentKey = randomUUID();
+async function handedIn(studentKey: string = randomUUID()): Promise<{ attemptId: string; studentKey: string }> {
   const attempt = await createAttempt({
     studentKey,
     settings: { subjectId: "math", topicIds: ["algebra"], difficultyMode: "easy", questionCount: 2, timeLimitMinutes: null },
@@ -195,6 +197,26 @@ describe("Explain with AI, as the browser can ask for it", () => {
 
     // Another question of the same paper has its own five.
     assert.equal((await explain(paper, { position: 1 })).status, 200);
+  });
+
+  test("a student has only so many questions explained a day, and follow-ups on them stay free", async () => {
+    const first = await handedIn();
+    assert.equal((await explain(first, { position: 0 })).status, 200);
+    // Declined replies are not kept, so they do not use up a place.
+    assert.equal((await explain(first, { position: 1, question: "SAY BAD please" })).status, 422);
+    assert.equal((await explain(first, { position: 1 })).status, 200);
+
+    // A third question, on another paper of the same student, is one too many,
+    // and nothing is paid for it.
+    const second = await handedIn(first.studentKey);
+    seen.length = 0;
+    const refused = await explain(second, { position: 0 });
+    assert.equal(refused.status, 429);
+    assert.equal(refused.body.code, "explain-daily-limit");
+    assert.deepEqual(seen, [], "a refused question reached the model");
+
+    // A follow-up on a question already explained is still answered.
+    assert.equal((await explain(first, { position: 0, question: "Why?" })).status, 200);
   });
 
   test("a reply the model gives is checked before it is passed on, and is not kept", async () => {

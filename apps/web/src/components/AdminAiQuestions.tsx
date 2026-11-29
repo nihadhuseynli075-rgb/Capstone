@@ -17,7 +17,7 @@ import { MathText } from "./MathText";
 const levels: Difficulty[] = ["easy", "medium", "hard"];
 
 /**
- * Write with AI (session of 25 Nov 2026): ChatGPT writes questions on a topic,
+ * Write with AI (session of 25 Nov 2026): the AI (Gemini or ChatGPT) writes questions on a topic,
  * and they are saved as drafts. Nothing here puts one in a test. Each is
  * opened in the question form, checked, and saved there, as any draft is.
  *
@@ -30,7 +30,7 @@ export function AdminAiQuestions({
   onEdit,
   onSessionEnded
 }: {
-  /** The ChatGPT model set up, or null when none is. */
+  /** The AI model set up (Gemini or ChatGPT), or null when none is. */
   model: string | null;
   /** What has been written since the dashboard was opened, as each one is now. */
   written: BankQuestion[];
@@ -83,8 +83,8 @@ export function AdminAiQuestions({
       <div className="admin-ai">
         <h2>Write with AI</h2>
         <p className="warning-banner" role="status">
-          ChatGPT is not set up yet. Create an API key at platform.openai.com, add credit, put the key in the API&apos;s
-          OPENAI_API_KEY setting and restart the API.
+          AI is not set up yet. Create an API key in Google AI Studio, put it in the API&apos;s GEMINI_API_KEY setting
+          and restart the API.
         </p>
       </div>
     );
@@ -94,7 +94,7 @@ export function AdminAiQuestions({
     <div className="admin-ai">
       <h2>Write with AI</h2>
       <p className="panel-hint">
-        ChatGPT ({model}) writes questions in the style of the ones already in the bank. They are saved as drafts, which
+        The AI ({model}) writes questions in the style of the ones already in the bank. They are saved as drafts, which
         are in no test. Open each one, work it out yourself, fix what needs fixing and save it: saving is what puts it
         in tests.
       </p>

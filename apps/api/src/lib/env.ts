@@ -95,6 +95,13 @@ export const env = {
    */
   aiDailyExplanations: positiveInteger(optional("AI_DAILY_EXPLANATIONS")) ?? 300,
   /**
+   * Questions one student may have explained in a day (meeting with Nihad,
+   * 29 Nov 2026: kept to one for now so the free AI allowance lasts). The
+   * follow-ups on a question already explained do not count again; they are
+   * capped per question by explainLimits.maxTurns.
+   */
+  aiStudentDailyExplanations: positiveInteger(optional("AI_STUDENT_DAILY_EXPLANATIONS")) ?? 1,
+  /**
    * How many proxies sit in front of the API, for Express's "trust proxy".
    *
    * The test generator's limit and the admin login limiter count requests per
@@ -108,8 +115,11 @@ export const env = {
 
 export const writtenMarkingEnabled = Boolean(env.openaiApiKey || env.geminiApiKey);
 
-/** Whether ChatGPT is set up: explaining mistakes, and writing questions. */
-export const aiEnabled = Boolean(env.openaiApiKey);
+/**
+ * Whether an AI service is set up for explaining mistakes and writing
+ * questions: ChatGPT, or Gemini without it (see services/aiClient).
+ */
+export const aiEnabled = Boolean(env.openaiApiKey || env.geminiApiKey);
 
 export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseServiceRoleKey);
 

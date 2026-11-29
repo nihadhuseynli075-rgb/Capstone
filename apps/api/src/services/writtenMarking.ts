@@ -6,6 +6,7 @@ import { subjectName, topicName } from "@grade9/shared";
 import { env } from "../lib/env";
 import type { AttemptQuestion } from "../repositories/attemptRepository";
 import { OpenAiError, openAiFromEnv, strictObject, type OpenAiClient, type OpenAiPart } from "./openai";
+import { aiProvider } from "./aiClient";
 import { originOf } from "./pictureLinks";
 import { isPublicAddress } from "./publicAddress";
 
@@ -456,7 +457,9 @@ export async function markWrittenAnswer(
         ? "The marker could not be reached."
         : error.status === 401 || error.status === 403 || (error.status === 400 && /API key/i.test(error.message))
           ? "The AI marking key was refused."
-          : error.status === 429
+          : error.status === 429 && /quota|RESOURCE_EXHAUSTED|insufficient_quota/i.test(error.message)
+            ? "The AI usage limit has been reached."
+            : error.status === 429
             ? "The marker was busy."
             : `The marker returned an error (${error.status}).`;
     console.error(`[marking] q${question.position} left unmarked: ${reason}`, error);
@@ -487,13 +490,6 @@ export async function markWrittenAnswers(
   );
 
   return new Map(marks);
-}
-
-/** Which service marks written answers, or null when neither key is set. */
-export function markingProvider(): "openai" | "gemini" | null {
-  if (env.openaiApiKey) return "openai";
-  if (env.geminiApiKey) return "gemini";
-  return null;
 }
 
 export interface MarkingCheck {
@@ -537,7 +533,7 @@ const SAMPLE_ANSWER = "2x = 11 - 3 = 8, so x = 4";
 
 /** Marks the sample answer with whatever key the API has, and says how it went. */
 export async function checkWrittenMarking(client: MarkerClient | null = clientFromEnv()): Promise<MarkingCheck> {
-  const provider = markingProvider();
+  const provider = aiProvider();
   const model = provider === "openai" ? env.openaiModel : provider === "gemini" ? WRITTEN_MARKING_MODEL : null;
   const started = Date.now();
   const mark = await markWrittenAnswer(SAMPLE_QUESTION, SAMPLE_ANSWER, client);

@@ -6,7 +6,8 @@
  * - A request for new questions is given as many as it asks for, the last of
  *   them with a key the check below disagrees with.
  * - The check answers with the right option for all but that one.
- * - An explanation says back what it was asked, unless that names "AI DOWN".
+ * - An explanation says back what it was asked, unless that names "AI DOWN"
+ *   (a 400) or "AI LIMIT" (a 429 for an account out of credit).
  * - A written answer is marked with the score named in it ("SCORE:2").
  * - Moderation flags anything that says "FLAG ME".
  *
@@ -65,6 +66,8 @@ export async function startFakeOpenAi({ port = 0 } = {}) {
       const text = (body.input?.[0]?.content ?? []).map((part) => part.text ?? "").join("\n");
       const asked = /<student_question>\n([\s\S]*?)\n<\/student_question>/.exec(text)?.[1] ?? "";
       if (asked.includes("AI DOWN")) return send(400, { error: { message: "down" } });
+      // An account out of credit, which the student is told apart from a failure.
+      if (asked.includes("AI LIMIT")) return send(429, { error: { message: "quota", code: "insufficient_quota" } });
 
       const name = body.text?.format?.name;
       const value =

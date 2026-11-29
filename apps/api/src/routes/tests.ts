@@ -50,7 +50,9 @@ import { examPassages } from "../repositories/passageRepository";
 import { getQuestion } from "../repositories/questionRepository";
 import { explainChecked } from "../services/aiExplain";
 import { createExplainExchanges } from "../services/explainExchanges";
-import { OpenAiError, openAiFromEnv } from "../services/openai";
+import { aiClientFromEnv } from "../services/aiClient";
+import { createExplainAllowance } from "../services/explainAllowance";
+import { OpenAiError } from "../services/openai";
 import { createRateLimiter } from "../services/rateLimiter";
 import { loadQuestionImage, markWrittenAnswers } from "../services/writtenMarking";
 import {
@@ -980,6 +982,29 @@ const explainPerDay = createRateLimiter({ maxRequests: env.aiDailyExplanations, 
 /** The replies given so far for each question of each paper, and how many a question may have (see explainExchanges). */
 const explainExchanges = createExplainExchanges();
 
+/** How many different questions each student may have explained in a day (see explainAllowance). */
+const explainAllowance = createExplainAllowance({ perDay: env.aiStudentDailyExplanations });
+
+/**
+ * Why an explanation could not be had, told apart for the student (meeting
+ * with Nihad, 29 Nov 2026): the AI is switched off or its key is refused, the
+ * AI's usage limit is reached, or something failed on the way. Each code has
+ * its own sentence on the results page, and the logs carry the detail.
+ */
+const aiUnavailable = { code: "ai-unavailable", message: "The AI explanation is not available just now." };
+const aiLimit = { code: "ai-limit", message: "The AI has reached its usage limit for now. Try again later." };
+const aiFailed = { code: "ai-error", message: "Something went wrong while the AI was writing. Try again in a moment." };
+
+/** The answer for a failed call to the AI service, by what went wrong. */
+function aiFailure(error: OpenAiError): { code: string; message: string } {
+  if (error.kind !== "http") return aiFailed;
+  if (error.status === 429 || /insufficient_quota|RESOURCE_EXHAUSTED|quota/i.test(error.message)) return aiLimit;
+  if (error.status === 401 || error.status === 403 || (error.status === 400 && /API key/i.test(error.message))) {
+    return aiUnavailable;
+  }
+  return aiFailed;
+}
+
 /**
  * Explains a question of a handed-in paper, or answers a follow-up about it
  * (session of 25 Nov 2026). Only the student who sat the paper, and only once
@@ -990,9 +1015,8 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
   if (!parsed.success) return response.status(400).json({ message: "That question could not be sent." });
   const { studentKey, position, language, question: ask } = parsed.data;
 
-  const unavailable = { code: "ai-unavailable", message: "The AI explanation is not available just now." };
-  const openai = openAiFromEnv();
-  if (!openai) return response.status(503).json(unavailable);
+  const openai = aiClientFromEnv();
+  if (!openai) return response.status(503).json(aiUnavailable);
 
   try {
     if (!(await canUseStudentKey(request, studentKey, { writing: true }))) {
@@ -1033,6 +1057,17 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
 
     // The turn is held until it ends, with the reply to keep or with none.
     let kept: ExplainTurn | null = null;
+    // A question new to this student today takes one of their daily places,
+    // and keeps it only if it is explained (see explainAllowance).
+    const allowanceKey = `${attempt.id}:${position}`;
+    if (!explainAllowance.claim(studentKey, allowanceKey)) {
+      claim.slot.end(null);
+      const perDay = env.aiStudentDailyExplanations;
+      return response.status(429).json({
+        code: "explain-daily-limit",
+        message: `You can have ${perDay} question${perDay === 1 ? "" : "s"} explained by the AI each day. Try again tomorrow.`
+      });
+    }
     try {
       // Then the student's own allowance, so a student over it does not eat
       // into what a whole room, or everyone, shares.
@@ -1044,7 +1079,7 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
       }
       if (explainPerDay.take("everyone") > 0) {
         console.warn(`[ai] The day's ${env.aiDailyExplanations} explanations are used up.`);
-        return response.status(503).json(unavailable);
+        return response.status(503).json(aiLimit);
       }
 
       // The reading text is not copied onto the attempt, so it comes from the
@@ -1070,6 +1105,7 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
       response.json({ reply: explained.reply });
     } finally {
       claim.slot.end(kept);
+      explainAllowance.settle(studentKey, allowanceKey, kept !== null);
     }
   } catch (error) {
     if (error instanceof OpenAiError) {
@@ -1077,7 +1113,8 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
         return response.status(422).json({ code: "ai-declined", message: "That could not be answered here." });
       }
       console.error(`[ai] No explanation (${error.kind}${error.status ? ` ${error.status}` : ""}):`, error.message);
-      return response.status(503).json(unavailable);
+      const failure = aiFailure(error);
+      return response.status(failure === aiLimit ? 429 : 503).json(failure);
     }
     next(error);
   }
