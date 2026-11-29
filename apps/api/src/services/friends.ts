@@ -1,4 +1,4 @@
-import { attemptScoreValue, normalizeUsername, type DifficultyMode, type FriendProgress } from "@grade9/shared";
+import { attemptScoreValue, countsForProgress, normalizeUsername, type DifficultyMode, type FriendProgress } from "@grade9/shared";
 import { isScored } from "./marking";
 
 /**
@@ -185,6 +185,8 @@ export interface SubmittedTest {
   percentage: number;
   difficultyMode: DifficultyMode;
   submittedAt: string;
+  /** The topics the paper held. Absent when not known, and then the test counts. */
+  topicIds?: string[];
 }
 
 /**
@@ -197,9 +199,11 @@ export interface SubmittedTest {
  * Only tests with a score count (see isScored). One where nothing could be
  * marked counted as a 0% test taken, dragging the average down for a paper
  * nobody marked, so it is left out of all four figures, which then agree.
+ * So is one with a question the student wrote (see countsForProgress): a
+ * one-question test of their own was their "best" and lifted their average.
  */
 export function summariseProgress(tests: SubmittedTest[]): FriendProgress {
-  const scored = tests.filter(isScored);
+  const scored = tests.filter((test) => isScored(test) && countsForProgress(test));
   if (scored.length === 0) return { testsTaken: 0, best: null, averagePercentage: null, lastActiveAt: null };
 
   // Compared as times, not as text, so the order does not depend on how

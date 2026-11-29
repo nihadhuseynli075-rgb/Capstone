@@ -51,6 +51,8 @@ export async function fetchQuestions(filters: {
   usingDefaultPassword: boolean;
   /** Whether the AI marker is set up. Optional so an older API still reads. */
   writtenMarking?: boolean;
+  /** Which service marks written answers. Absent from an older API. */
+  markingProvider?: "openai" | "gemini" | null;
   /** The ChatGPT model set up for writing questions, or null without one. Absent from an older API. */
   ai?: { model: string } | null;
 }> {
@@ -189,4 +191,20 @@ export function unpublishReportedTest(
     method: "POST",
     token: getAdminToken() ?? undefined
   });
+}
+
+/** The answer to a live AI marking check (POST /api/admin/marking-check). */
+export interface MarkingCheckResult {
+  provider: "openai" | "gemini" | null;
+  model: string | null;
+  ok: boolean;
+  score: number | null;
+  feedback: string | null;
+  reason: string | null;
+  ms: number;
+}
+
+/** Has the API mark a made-up answer with its own key, to prove written marking works. */
+export function runMarkingCheck(): Promise<MarkingCheckResult> {
+  return apiRequest("/api/admin/marking-check", { method: "POST", token: getAdminToken() ?? undefined });
 }

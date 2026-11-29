@@ -1,10 +1,11 @@
 -- Exampeak: tests students make themselves, and reports of questions that are
 -- wrong.
 --
--- Run this in the Supabase SQL editor after 0019_age_checks.sql (or run all
--- of run-all.sql, which now ends with it). Nothing already in the database
--- changes: two tables are added, and test_attempts gains one column that is
--- empty on every attempt so far.
+-- Run this in the Supabase SQL editor on its own, after 0019_age_checks.sql. On
+-- a project that already has students on it, do not run all of run-all.sql
+-- instead (see the README). Nothing already in the database changes: two
+-- tables are added, and test_attempts gains one column that is empty on every
+-- attempt so far.
 --
 -- From the session with Nihad on 18 November 2026.
 --

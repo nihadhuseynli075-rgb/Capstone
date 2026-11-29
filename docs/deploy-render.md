@@ -12,8 +12,10 @@ buckets and sign-in all stay in Nihad's Supabase project.
 
 ## Before you start
 
-- Supabase is set up as in the README (`supabase/run-all.sql` run, which is
-  migrations 0001 to 0019, and the Email provider on). **Do not deploy the
+- Supabase is set up as in the README (the migrations 0001 to 0021 run: a new
+  project with `supabase/run-all.sql` once, the live one with only the numbered
+  files it has not had yet, one at a time and never `run-all.sql` again; and the
+  Email provider on). **Do not deploy the
   API without Supabase credentials.** It would run in memory mode, and Render
   restarts services often (every deploy, and every time a free service wakes
   up), so every question and result would vanish.

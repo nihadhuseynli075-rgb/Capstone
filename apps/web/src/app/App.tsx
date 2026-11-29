@@ -30,15 +30,12 @@ import { ProfileProvider, useProfile } from "../features/profile/ProfileContext"
 
 import { FriendPage } from "../pages/FriendPage";
 import { FriendsPage } from "../pages/FriendsPage";
-import { MakeTestPage } from "../pages/MakeTestPage";
-import { ExamPage } from "../pages/ExamPage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { LandingPage } from "../pages/LandingPage";
 import { LegalPage } from "../pages/LegalPage";
 import { MainPage } from "../pages/MainPage";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { ProfilePage } from "../pages/ProfilePage";
-import { ResultsPage } from "../pages/ResultsPage";
 import { TestBuilderPage } from "../pages/TestBuilderPage";
 
 import { navigate, navigateAway, replaceRoute, useRoute } from "./router";
@@ -50,6 +47,20 @@ import { useRouteFocus } from "./useRouteFocus";
  * #/admin is visited rather than with every page of the app.
  */
 const AdminPage = lazy(() => import("../pages/AdminPage").then((module) => ({ default: module.AdminPage })));
+
+/*
+ * The pages that show maths are their own files too, for the maths typesetter
+ * they bring with them: KaTeX is the largest library in the app, and as part of
+ * every page it was fetched, and its stylesheet waited for, before the home
+ * page could draw (V4-05: 4.7 s to first paint and 9.7 s to the largest
+ * element on a slow 3G phone). Now a page that has no formula to set does not
+ * ask for it, and these three bring it when they are first opened. Each is
+ * drawn only once its file, the typesetter and its stylesheet are all there,
+ * so a formula is never seen untypeset first.
+ */
+const ExamPage = lazy(() => import("../pages/ExamPage").then((module) => ({ default: module.ExamPage })));
+const MakeTestPage = lazy(() => import("../pages/MakeTestPage").then((module) => ({ default: module.MakeTestPage })));
+const ResultsPage = lazy(() => import("../pages/ResultsPage").then((module) => ({ default: module.ResultsPage })));
 
 
 
@@ -714,7 +725,11 @@ function Shell() {
 
 
       <main className="app-main">
-        {renderPage()}
+        {/* Said in the site's language while a page that shows maths is being
+            fetched, the first time it is opened (see ExamPage above). */}
+        <Suspense fallback={<p className="panel-hint" role="status">{t("app.loading")}</p>}>
+          {renderPage()}
+        </Suspense>
       </main>
 
 

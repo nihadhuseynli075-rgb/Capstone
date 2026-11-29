@@ -5,7 +5,7 @@ import type {
   SubmittedAnswer,
   TopicPerformance
 } from "@grade9/shared";
-import { answerSetsMatch, answersMatch, attemptScoreValue } from "@grade9/shared";
+import { answerSetsMatch, answersMatch, attemptScoreValue, countsForProgress } from "@grade9/shared";
 import type { AttemptQuestion } from "../repositories/attemptRepository";
 import type { WrittenMark } from "./writtenMarking";
 
@@ -254,6 +254,10 @@ export function isScored(attempt: { totalMarks: number }): boolean {
  * A test with no score (see isScored) is compared with nothing and nothing is
  * compared with it: the first scored test after one is still the first test,
  * and one itself is neither a best nor level with one.
+ *
+ * So is a test with a question the student wrote (see countsForProgress): its
+ * answer key is its maker's, so it is not measured against the bank's tests,
+ * and they are not measured against it.
  */
 export function compareToPrevious(
   current: {
@@ -261,10 +265,12 @@ export function compareToPrevious(
     totalMarks: number;
     totalQuestions: number;
     difficultyMode: AttemptSummary["difficultyMode"];
+    /** The topics the paper held. Optional: a caller that does not know them compares as it always did. */
+    topicIds?: readonly string[];
   },
   history: AttemptSummary[]
 ): AttemptComparison {
-  const scored = history.filter(isScored);
+  const scored = history.filter((attempt) => isScored(attempt) && countsForProgress(attempt));
 
   const best =
     scored.length === 0
@@ -281,7 +287,7 @@ export function compareToPrevious(
     subjectId: best.subjectId
   };
 
-  if (!isScored(current)) {
+  if (!isScored(current) || !countsForProgress(current)) {
     return { isPersonalBest: false, matchedBest: false, previousBest };
   }
 

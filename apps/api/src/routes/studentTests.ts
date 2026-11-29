@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { BankQuestion, ExamQuestion, MockTest, TestSettings } from "@grade9/shared";
+import type { BankQuestion, ExamQuestion, MockTest, StudentTestItem, TestSettings } from "@grade9/shared";
 import { siteLanguages, studentKeyLimits, studentTestLimits } from "@grade9/shared";
 import { env } from "../lib/env";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
@@ -23,6 +23,7 @@ import { toExamQuestion } from "../services/mockTestGenerator";
 import { imageUploadSchema, storeQuestionImage } from "../services/questionImages";
 import { createRateLimiter } from "../services/rateLimiter";
 import { bankIdsOf, buildPaper, canSeeTest, checkDraft, isPickable } from "../services/studentTests";
+import { bucketShelf, tidyPictures } from "../services/testPictures";
 
 /**
  * Tests students make themselves (session of 18 Nov 2026): put together from
@@ -50,6 +51,25 @@ function bucketPrefix(): string | null {
 
 function addressOf(request: Request): string {
   return request.ip ?? request.socket.remoteAddress ?? "unknown";
+}
+
+/**
+ * Deletes the pictures an account no longer needs after one of its tests
+ * changed (see tidyPictures): those of `removed`, the questions the change took
+ * out, and any that were added and never saved.
+ *
+ * The change itself has been made by now and is what the student asked for, so
+ * a failure here is logged, not shown: the pictures are found again by the next
+ * change, and by deleting the account. Nothing is deleted unless the account's
+ * tests could be read, so a failed read deletes nothing.
+ */
+async function tidyAfterChange(accountId: string, removed: readonly StudentTestItem[]): Promise<void> {
+  try {
+    const shown = (await listOwnTests(accountId)).flatMap((test) => test.items);
+    await tidyPictures({ shelf: bucketShelf(), accountId, bucketPrefix: bucketPrefix(), removed, shown });
+  } catch (error) {
+    console.error(`[student tests] Could not tidy the pictures of account ${accountId}:`, error);
+  }
 }
 
 /** The bank questions a test picks, by id. One read each: a test holds at most a few dozen. */
@@ -174,7 +194,10 @@ studentTestsRouter.post("/", async (request, response, next) => {
         message: `You can keep up to ${studentTestLimits.maxTests} tests. Delete one to make another.`
       });
     }
-    response.status(201).json({ test: await createTest(me, checked.draft) });
+    const test = await createTest(me, checked.draft);
+    // Nothing was taken out, but it is a moment to sweep up what was uploaded and never saved.
+    await tidyAfterChange(me, []);
+    response.status(201).json({ test });
   } catch (error) {
     next(error);
   }
@@ -185,8 +208,12 @@ studentTestsRouter.put("/:id", async (request, response, next) => {
   if ("problem" in checked) return response.status(400).json({ message: checked.problem });
 
   try {
-    const test = await updateTest(accountOf(response).id, request.params.id, checked.draft);
+    const me = accountOf(response).id;
+    // What the test held before, to know which pictures the edit leaves behind.
+    const before = await getTest(request.params.id);
+    const test = await updateTest(me, request.params.id, checked.draft);
     if (!test) return response.status(404).json({ code: "gone", message: "That test is no longer there." });
+    if (before?.ownerId === me) await tidyAfterChange(me, before.items);
     response.json({ test });
   } catch (error) {
     next(error);
@@ -195,9 +222,13 @@ studentTestsRouter.put("/:id", async (request, response, next) => {
 
 studentTestsRouter.delete("/:id", async (request, response, next) => {
   try {
-    if (!(await deleteTest(accountOf(response).id, request.params.id))) {
+    const me = accountOf(response).id;
+    const before = await getTest(request.params.id);
+    if (!(await deleteTest(me, request.params.id))) {
       return response.status(404).json({ code: "gone", message: "That test is no longer there." });
     }
+    // Its pictures went with its questions (BUG-048).
+    if (before?.ownerId === me) await tidyAfterChange(me, before.items);
     response.json({ done: true });
   } catch (error) {
     next(error);
@@ -227,7 +258,8 @@ studentTestsRouter.post("/image", async (request, response, next) => {
   }
 
   try {
-    const stored = await storeQuestionImage(parsed.data);
+    // In a folder of the account's own, so it can be found and deleted (see testPictures).
+    const stored = await storeQuestionImage(parsed.data, accountOf(response).id);
     if ("status" in stored) return response.status(stored.status).json({ message: stored.message });
     response.json({ imageUrl: stored.imageUrl });
   } catch (error) {

@@ -488,3 +488,61 @@ export async function markWrittenAnswers(
 
   return new Map(marks);
 }
+
+/** Which service marks written answers, or null when neither key is set. */
+export function markingProvider(): "openai" | "gemini" | null {
+  if (env.openaiApiKey) return "openai";
+  if (env.geminiApiKey) return "gemini";
+  return null;
+}
+
+export interface MarkingCheck {
+  provider: "openai" | "gemini" | null;
+  /** The model asked: OPENAI_MODEL for ChatGPT, the fixed Gemini model otherwise. */
+  model: string | null;
+  ok: boolean;
+  /** The sample's score out of 2 and the marker's feedback, when it marked it. */
+  score: number | null;
+  feedback: string | null;
+  /** Why it was left unmarked, in the same words a student's result would carry. */
+  reason: string | null;
+  ms: number;
+}
+
+/**
+ * A made-up question and answer for the admin dashboard's live check. Nothing
+ * from the bank or from any student goes out, only this fixed text, and it is
+ * marked exactly as a real hand-in is, so a pass means real answers will be
+ * marked too.
+ */
+const SAMPLE_QUESTION: AttemptQuestion = {
+  questionId: null,
+  position: 1,
+  subjectId: "math",
+  topicId: "algebra",
+  difficulty: "easy",
+  type: "open-ended",
+  prompt: "Solve 2x + 3 = 11. Show your working.",
+  options: [],
+  correctAnswer: "x = 4 (subtract 3 from both sides to get 2x = 8, then divide by 2).",
+  marks: 2,
+  explanation: "1 mark for 2x = 8, 1 mark for x = 4.",
+  imageUrl: null,
+  studentAnswer: null,
+  isCorrect: null,
+  score: null,
+  feedback: null
+};
+const SAMPLE_ANSWER = "2x = 11 - 3 = 8, so x = 4";
+
+/** Marks the sample answer with whatever key the API has, and says how it went. */
+export async function checkWrittenMarking(client: MarkerClient | null = clientFromEnv()): Promise<MarkingCheck> {
+  const provider = markingProvider();
+  const model = provider === "openai" ? env.openaiModel : provider === "gemini" ? WRITTEN_MARKING_MODEL : null;
+  const started = Date.now();
+  const mark = await markWrittenAnswer(SAMPLE_QUESTION, SAMPLE_ANSWER, client);
+  const ms = Date.now() - started;
+  return mark.status === "marked"
+    ? { provider, model, ok: true, score: mark.score, feedback: mark.feedback, reason: null, ms }
+    : { provider, model, ok: false, score: null, feedback: null, reason: mark.reason, ms };
+}

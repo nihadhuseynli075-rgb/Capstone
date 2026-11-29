@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { BankQuestion, Difficulty } from "@grade9/shared";
-import { levelsDrawn } from "@grade9/shared";
+import { attemptScoreValue, levelsDrawn } from "@grade9/shared";
 import { fullMockId, fullMockSector, resolveSettings, subjectName, subjectsCovered, timeForServed } from "@grade9/shared";
-import { mixTargets, shareQuestions, takeMixed } from "./mockTestGenerator";
+import { mixTargets, recordedDifficultyMode, shareQuestions, takeMixed } from "./mockTestGenerator";
 
 describe("a full mock's share of each subject", () => {
   test("is even when every subject has enough", () => {
@@ -155,5 +155,39 @@ describe("how a preset test is made up", () => {
       const at = ids.indexOf("p1");
       assert.deepEqual(ids.slice(at, at + 4), ["p1", "p2", "p3", "p4"]);
     }
+  });
+});
+
+describe("the level a preset test is recorded as (BUG-051)", () => {
+  const served = (...levels: Difficulty[]) => levels.map((difficulty) => ({ difficulty }));
+
+  test("a preset with a question of its own level keeps its level", () => {
+    assert.equal(recordedDifficultyMode("hard", served("hard", "medium", "easy")), "hard");
+    assert.equal(recordedDifficultyMode("hard", served("easy", "easy", "hard")), "hard");
+    assert.equal(recordedDifficultyMode("medium", served("medium", "easy")), "medium");
+    assert.equal(recordedDifficultyMode("easy", served("easy")), "easy");
+  });
+
+  test("a Hard test with no hard question in it is a mix of easier ones, and is recorded as custom", () => {
+    assert.equal(recordedDifficultyMode("hard", served("medium", "medium", "easy")), "custom");
+    assert.equal(recordedDifficultyMode("hard", served("easy")), "custom");
+  });
+
+  test("so is a Medium one with no medium question", () => {
+    assert.equal(recordedDifficultyMode("medium", served("easy", "easy")), "custom");
+  });
+
+  test("a custom test stays custom, whatever it holds", () => {
+    assert.equal(recordedDifficultyMode("custom", served("easy")), "custom");
+    assert.equal(recordedDifficultyMode("custom", served("hard", "medium")), "custom");
+  });
+
+  test("so it no longer outranks a harder test it was never as hard as", () => {
+    const medium = { percentage: 80, totalQuestions: 40, difficultyMode: "medium" as const };
+    const asChosen = { percentage: 80, totalQuestions: 40, difficultyMode: "hard" as const };
+    const asRecorded = { ...asChosen, difficultyMode: recordedDifficultyMode("hard", served("medium", "easy")) };
+
+    assert.ok(attemptScoreValue(asChosen) > attemptScoreValue(medium), "this is the bug: Hard outranks a Medium it is not harder than");
+    assert.ok(attemptScoreValue(asRecorded) < attemptScoreValue(medium));
   });
 });

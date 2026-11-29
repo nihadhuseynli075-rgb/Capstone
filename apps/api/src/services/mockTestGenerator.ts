@@ -1,4 +1,12 @@
-import type { BankQuestion, Difficulty, ExamPassage, ExamQuestion, SiteLanguage, TestSettings } from "@grade9/shared";
+import type {
+  BankQuestion,
+  Difficulty,
+  DifficultyMode,
+  ExamPassage,
+  ExamQuestion,
+  SiteLanguage,
+  TestSettings
+} from "@grade9/shared";
 import {
   difficultiesHardestFirst,
   difficultyMix,
@@ -144,6 +152,26 @@ export function takeMixed(units: BankQuestion[][], count: number, mode: Difficul
   for (const level of difficultiesHardestFirst) takeFrom(byLevel(level), left);
 
   return shuffle([...taken]).flatMap(([unit, number]) => unit.slice(0, number));
+}
+
+/**
+ * The level a test is recorded as, which is what its weight in "best test so
+ * far" and a friend's figures goes by (see attemptScoreValue).
+ *
+ * A preset fills up with easier questions when the bank has too few of its own
+ * level (see takeMixed), and with none at all it is only a mix of easier
+ * ones: a "Hard" test of medium and easy questions was recorded as Hard and
+ * counted 1.5 times, over a Medium one (BUG-051, 26 Nov 2026). So a preset
+ * with not one question of its own level is recorded as custom, the level of a
+ * mixed paper, and a custom test is custom whatever it holds. One with a
+ * question of its own level keeps it, as before.
+ */
+export function recordedDifficultyMode(
+  mode: DifficultyMode,
+  served: ReadonlyArray<{ difficulty: Difficulty }>
+): DifficultyMode {
+  if (mode === "custom") return mode;
+  return served.some((question) => question.difficulty === mode) ? mode : "custom";
 }
 
 /**

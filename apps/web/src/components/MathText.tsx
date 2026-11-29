@@ -1,4 +1,9 @@
 import katex from "katex";
+// KaTeX's own sheet, imported where KaTeX is, so the two travel together: a page
+// that never shows maths asks for neither (V4-05). The page's own rules for it
+// (redesign.css) name `.math-inline .katex`, one class deeper than this sheet's
+// `.katex`, so they win whichever of the two loads last.
+import "katex/dist/katex.min.css";
 import { useMemo, type ReactNode } from "react";
 
 /**

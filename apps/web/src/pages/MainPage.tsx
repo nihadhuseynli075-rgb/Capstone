@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { attemptScoreValue } from "@grade9/shared";
+import { attemptScoreValue, countsForProgress } from "@grade9/shared";
 import type { AttemptSummary } from "@grade9/shared";
 import { navigate } from "../app/router";
 import {
@@ -104,9 +104,14 @@ export function MainPage() {
   const scored =
     attempts === null ? null : attempts.filter(isScored);
 
+  // The best leaves out a test with a question the student wrote, which is
+  // not measured against the bank's tests (see countsForProgress).
+  const comparable =
+    scored === null ? null : scored.filter(countsForProgress);
+
   const best =
-    scored && scored.length > 0
-      ? scored.reduce((leader, attempt) =>
+    comparable && comparable.length > 0
+      ? comparable.reduce((leader, attempt) =>
           attemptScoreValue(attempt) >
           attemptScoreValue(leader)
             ? attempt

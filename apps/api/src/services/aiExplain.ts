@@ -11,6 +11,13 @@ import { languageNames } from "./questionTranslations";
  *
  * Only for a question of a handed-in paper, whose answer key the student has
  * already been shown, so nothing here can give an answer away early.
+ *
+ * The students are 14 to 15, so anything harmful that reaches them or the
+ * model is stopped here, on the server, whatever the browser sends: every word
+ * a student can have put in a request is checked before it goes on (see
+ * explainMistake), and so is the model's own reply before it is shown (see
+ * explainChecked). How many replies one question gets is counted by the API
+ * (see explainExchanges), not by the page.
  */
 
 export const EXPLAIN_INSTRUCTIONS = `You are a patient Grade 9 teacher in Azerbaijan helping a student aged 14 to 15 understand one question they got wrong on a practice paper for the DİM Grade 9 final exams.
@@ -106,12 +113,16 @@ export async function explainMistake(
   },
   client: OpenAiClient
 ): Promise<Explained> {
-  // What the student typed is checked first. The students are 14 to 15, so
-  // anything harmful in it is never sent on to be answered. An option they
-  // picked is the paper's own text and needs no check.
+  // Everything a student could have put in the request is checked first. The
+  // students are 14 to 15, so anything harmful in it is never sent on to be
+  // answered. That includes the replies in `earlier`: they go to the model as
+  // its own words, and are only as good as whoever sent them (the route keeps
+  // the exchange itself and passes only what it kept, but this is the one
+  // place that sends it on, so it does not take that for granted). An option
+  // the student picked is the paper's own text and needs no check.
   const typed = [
     input.ask,
-    ...input.earlier.map((turn) => turn.question),
+    ...input.earlier.flatMap((turn) => [turn.question, turn.reply]),
     hasOptions(question.type) ? "" : (question.studentAnswer ?? "")
   ]
     .filter((text) => text.trim().length > 0)
@@ -142,4 +153,23 @@ export async function explainMistake(
   const reply = (result.value as { reply?: unknown }).reply;
   if (typeof reply !== "string" || reply.trim().length === 0) return { declined: true };
   return { reply: reply.trim().slice(0, MAX_REPLY) };
+}
+
+/**
+ * Asks for an explanation and checks the reply as well, which is what the
+ * route uses. The model's words reach a 14-year-old as they are, so they are
+ * put through the same moderation as what the student typed, and a reply that
+ * is flagged is turned away like any other request that could not be answered
+ * (the route says it could not be answered here). A check that cannot be made
+ * throws, like any other failure of the model, so nothing unchecked is ever
+ * passed on.
+ */
+export async function explainChecked(
+  question: AttemptQuestion,
+  input: Parameters<typeof explainMistake>[1],
+  client: OpenAiClient
+): Promise<Explained> {
+  const explained = await explainMistake(question, input, client);
+  if ("reply" in explained && (await client.isFlagged(explained.reply))) return { declined: true };
+  return explained;
 }

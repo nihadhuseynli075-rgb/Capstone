@@ -271,3 +271,30 @@ describe("summariseProgress", () => {
     });
   });
 });
+
+describe("summariseProgress and the tests students write themselves", () => {
+  const own = (overrides: Partial<SubmittedTest> = {}) => testWith({ topicIds: ["student-made"], ...overrides });
+
+  test("a test with a question the student wrote is left out of all four figures", () => {
+    // One question, answered right: 100% on a key its sitter may well know.
+    const progress = summariseProgress([
+      testWith({ score: 6, percentage: 60, submittedAt: "2026-09-01T09:00:00+00:00" }),
+      own({ score: 1, totalMarks: 1, totalQuestions: 1, percentage: 100, submittedAt: "2026-09-12T09:00:00+00:00" })
+    ]);
+
+    assert.deepEqual(progress, {
+      testsTaken: 1,
+      best: { score: 6, totalMarks: 10, percentage: 60 },
+      averagePercentage: 60,
+      lastActiveAt: "2026-09-01T09:00:00+00:00"
+    });
+  });
+
+  test("a student who has only sat such tests has nothing to show", () => {
+    assert.deepEqual(summariseProgress([own()]), { testsTaken: 0, best: null, averagePercentage: null, lastActiveAt: null });
+  });
+
+  test("a test whose topics are not given is counted, as before", () => {
+    assert.equal(summariseProgress([testWith({ topicIds: undefined })]).testsTaken, 1);
+  });
+});

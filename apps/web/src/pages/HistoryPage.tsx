@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AttemptSummary } from "@grade9/shared";
-import { attemptScoreValue } from "@grade9/shared";
+import { attemptScoreValue, countsForProgress } from "@grade9/shared";
 import { navigate } from "../app/router";
 import { Ascent } from "../components/Ascent";
 import { useAuth } from "../features/auth/AuthContext";
@@ -114,7 +114,10 @@ export function HistoryPage() {
   // A test where nothing could be marked has no score (see isScored). It is
   // listed below as not scored, but it is not a best and has no height on the
   // climb: drawn as 0% it dragged the ridge down for a paper nobody marked.
-  const best = bestOf(attempts.filter(isScored));
+  // Nor is a test with a question the student wrote: it is listed, and on the
+  // climb, but not measured against the bank's tests (see countsForProgress).
+  const countsAsBest = (attempt: AttemptSummary) => isScored(attempt) && countsForProgress(attempt);
+  const best = bestOf(attempts.filter(countsAsBest));
 
   // The subjects this student has actually sat, in the order first taken, so
   // the filter never offers a subject with nothing to show.
@@ -129,7 +132,7 @@ export function HistoryPage() {
   // test so far" panel chooses: from the list in the API's order, the first of
   // equals winning. Reducing over the oldest-first climb instead put the flag
   // on a different test than the panel whenever two tests tied.
-  const climbBest = bestOf(shown.filter(isScored));
+  const climbBest = bestOf(shown.filter(countsAsBest));
 
   return (
     <div className="stack">

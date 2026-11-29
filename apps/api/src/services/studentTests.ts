@@ -9,6 +9,7 @@ import type {
   StudentTestItem
 } from "@grade9/shared";
 import {
+  OWN_QUESTION_TOPIC,
   decodeAnswerSet,
   encodeAnswerSet,
   repeatedOption,
@@ -26,8 +27,12 @@ import { localizeQuestion } from "./questionTranslations";
  * may hold, who may see it, and how it becomes a paper to sit.
  */
 
-/** The topic a student's own question is filed under on results and history. */
-export const OWN_QUESTION_TOPIC = "student-made";
+/**
+ * The topic a student's own question is filed under on results and history.
+ * Defined in the shared package, which the results and history pages read as
+ * well (see countsForProgress).
+ */
+export { OWN_QUESTION_TOPIC };
 
 const limits = studentTestLimits;
 const subjectIds = subjects.map((subject) => subject.id);

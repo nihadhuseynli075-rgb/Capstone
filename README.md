@@ -37,10 +37,19 @@ dashboard shows a banner, so this is never a silent surprise.
    in development means the built-in default; in production it means the admin
    dashboard stays shut, because that default is written in the repository for
    anyone to read.
-5. In the Supabase dashboard open **SQL Editor → New query**, paste
-   [`supabase/run-all.sql`](supabase/run-all.sql), and run it. The script applies
-   every migration from `0001` on, in order, and is safe to rerun when an older
-   project already has some of them. (Usernames are `0012`, which makes a
+5. In the Supabase dashboard open **SQL Editor → New query**. What goes in it
+   depends on the project:
+   - **A new project with nothing on it:** paste
+     [`supabase/run-all.sql`](supabase/run-all.sql) and run it once. The script
+     applies every migration from `0001` on, in order.
+   - **A project that already has students on it (the live one): do not run
+     `run-all.sql` again.** Running it repeats the username rewrite in `0013` on
+     real accounts, and it runs `0019`, which starts the age check, whether or
+     not the API that knows about it is deployed yet. Run only the numbered
+     files in `supabase/migrations/` that the project has not had yet, one file
+     for each run, in order.
+
+   (Usernames are `0012`, which makes a
    username for every student who already has an account. `0013` leaves
    friendships to the API alone, so no student can write one directly, and
    replaces any username that was copied from an email address. `0014` keeps
@@ -56,14 +65,15 @@ dashboard shows a banner, so this is never a silent surprise.
    before it are left as they are. Deploy the API before running either.
    `0020` adds tests that students make themselves and the reported
    questions the admin dashboard lists. `0021` lets a timed custom test be
-   paused.) If `0001`-`0017` are already in,
-   running
+   paused.) On a project that has `0001`-`0017` already, these four on their
+   own are enough, in this order and one file at a time:
+   [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql) first, on
+   its own, once the API and the web app from the same commit are deployed;
+   then
    [`0018_private_avatars.sql`](supabase/migrations/0018_private_avatars.sql),
-   [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql),
    [`0020_student_tests_and_reports.sql`](supabase/migrations/0020_student_tests_and_reports.sql)
-   and then
-   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql)
-   on their own is enough.
+   and
+   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql).
 6. Under **Authentication → Providers**, make sure Email is enabled. Google is
    optional and has its own steps, below.
 7. Restart the API. `GET /health` should now report `"storageMode": "supabase"`.
@@ -287,7 +297,26 @@ chart, comparisons and friends' figures rather than counted as 0%.
 Marking is paid per answer and needs no account, so it is limited: 30 written
 answers an hour per student and 300 per address (see Hosting). Answers over
 the limit are left unmarked, the same way as when the marker is down; the paper is
-still accepted. Nothing else in the app calls the AI.
+still accepted. Two other things call ChatGPT, described next.
+
+## ChatGPT: explaining a mistake and writing questions
+
+With `OPENAI_API_KEY` set (and `OPENAI_MODEL` to name the model), two more
+things use ChatGPT. Neither is offered without the key.
+
+- **Explain with AI.** Under a mistake on a test that has been handed in, a
+  student can ask ChatGPT to explain it and then ask follow-up questions, up to
+  five replies for one question. It is sent the question, its answer key, the
+  student's answer and what they type, never a name, email, account or guest
+  key, and OpenAI is asked not to store it. What the student typed, and each
+  reply before it is shown, goes through OpenAI's moderation first. The API
+  keeps the exchange and counts the replies itself (`services/explainExchanges.ts`),
+  and limits how often it is asked: 30 an hour for a student, 150 an hour for an
+  address, and `AI_DAILY_EXPLANATIONS` a day (300 unless set) for everyone. These
+  are counted in memory, so they start again when the API restarts.
+- **Write with AI**, a tab of the admin dashboard, has ChatGPT write draft
+  questions. They are saved as drafts, which no test serves until an admin opens
+  and saves them.
 
 ## Testing
 
@@ -384,10 +413,11 @@ Built and working:
   [docs/testing-friends.md](docs/testing-friends.md)
 - Site language in English, Russian and Azerbaijani
 - Light and dark mode
+- Explain with AI under a mistake, and draft questions written by ChatGPT in the
+  admin dashboard (with `OPENAI_API_KEY`)
 
 Not built yet:
 
 - The community question board.
-- AI-generated questions. Everything comes from the question bank for now.
 
 See [docs/todo.md](docs/todo.md) for what is next and who is doing it.

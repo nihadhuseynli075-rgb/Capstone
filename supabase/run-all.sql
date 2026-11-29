@@ -1,11 +1,14 @@
 -- Exampeak: the whole schema, in one run.
 --
--- Paste this into the Supabase SQL editor (Dashboard -> SQL Editor -> New
--- query) and run it. It is migrations 0001 to 0021 concatenated in order, with
--- nothing else added, so it stays the same thing the numbered files say.
+-- For a new project with nothing on it, paste this into the Supabase SQL editor
+-- (Dashboard -> SQL Editor -> New query) and run it once. It is migrations 0001
+-- to 0021 concatenated in order, with nothing else added, so it stays the same
+-- thing the numbered files say.
+--
+-- Not for a project that already has students on it: see the next section.
 --
 -- ---------------------------------------------------------------------------
--- Safe to run on a database that already has some of this
+-- Running it again, and on a project that has students on it
 -- ---------------------------------------------------------------------------
 -- Every migration here is written to be run twice without complaining:
 -- tables are `create table if not exists`, functions and views are `create or
@@ -14,11 +17,14 @@
 -- touch rows that are still null. (0012 hands every profile a username one
 -- at a time, oldest account first, and only to those that have none.)
 --
--- So running the lot is a no-op for anything already applied. If you know
--- 0001-0017 are in, running 0018_private_avatars.sql and then
--- 0019_age_checks.sql on their own does the same job faster. Running 0019,
--- here or on its own, is what starts the age check for new accounts (see its
--- header), so run it only once the API that knows about it is deployed.
+-- That makes running the lot harmless on a project still being set up, but it
+-- is not a no-op on one with students on it: 0013's username rewrite runs
+-- again on their accounts, and running 0019, here or on its own, is what
+-- starts the age check for new accounts (see its header), which has to wait
+-- until the API that knows about it is deployed. So do not run this file on
+-- such a project. If 0001-0017 are in, run 0019_age_checks.sql first, on its
+-- own, and then 0018_private_avatars.sql, 0020_student_tests_and_reports.sql
+-- and 0021_pause_custom_tests.sql, one file for each run.
 --
 -- The whole thing is one transaction. If any statement fails, nothing is
 -- applied and the database is left exactly as it was, rather than half
@@ -2321,10 +2327,11 @@ comment on table age_decisions is
 -- Exampeak: tests students make themselves, and reports of questions that are
 -- wrong.
 --
--- Run this in the Supabase SQL editor after 0019_age_checks.sql (or run all
--- of run-all.sql, which now ends with it). Nothing already in the database
--- changes: two tables are added, and test_attempts gains one column that is
--- empty on every attempt so far.
+-- Run this in the Supabase SQL editor on its own, after 0019_age_checks.sql. On
+-- a project that already has students on it, do not run all of run-all.sql
+-- instead (see the README). Nothing already in the database changes: two
+-- tables are added, and test_attempts gains one column that is empty on every
+-- attempt so far.
 --
 -- From the session with Nihad on 18 November 2026.
 --
@@ -2441,10 +2448,11 @@ comment on table question_reports is
 
 -- Exampeak: pausing a timed custom test.
 --
--- Run this in the Supabase SQL editor after 0020_student_tests_and_reports.sql
--- (or run all of run-all.sql, which now ends with it). Nothing already in the
--- database changes: test_attempts gains two columns, and every attempt so far
--- reads as never paused.
+-- Run this in the Supabase SQL editor on its own, after
+-- 0020_student_tests_and_reports.sql. On a project that already has students
+-- on it, do not run all of run-all.sql instead (see the README). Nothing
+-- already in the database changes: test_attempts gains two columns, and every
+-- attempt so far reads as never paused.
 --
 -- From the session with Nihad on 25 November 2026: a tester preparing for the
 -- SAT asked for a pause button, to finish every question while still

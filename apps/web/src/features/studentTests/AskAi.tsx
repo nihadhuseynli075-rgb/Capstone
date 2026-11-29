@@ -13,6 +13,9 @@ function explainErrorText(cause: unknown, t: (key: TranslationKey) => string): s
   if (cause instanceof ApiError) {
     if (cause.code === "ai-declined") return t("ai.declined");
     if (cause.code === "too-many-explanations") return t("ai.tooMany");
+    // The API counts the replies a question gets. Asked again after the page
+    // was left and reopened, a question that has had its five says so.
+    if (cause.code === "explain-full") return t("ai.full");
     if (cause.code === "ai-unavailable") return t("ai.unavailable");
     if (cause.code === "submission-in-progress") return t("test.errStillMarking");
   }
@@ -38,8 +41,9 @@ function Reply({ text, subjectId }: { text: string; subjectId?: string }) {
  * what was wrong and why the right answer is right, and the student can ask
  * about what they still do not follow.
  *
- * The exchange is kept here and nowhere else: it goes back with each follow-up
- * so the reply follows on, and is gone when the page is left.
+ * What is shown of the exchange is kept here and is gone when the page is
+ * left. The API keeps its own copy of the replies, which is what the next
+ * reply follows on from, and counts them: nothing is sent back to it.
  */
 export function AskAi({
   attemptId,
@@ -69,7 +73,7 @@ export function AskAi({
     setWaiting(true);
     setError(null);
     try {
-      const { reply } = await explainQuestion(attemptId, { position, language, question, earlier: turns });
+      const { reply } = await explainQuestion(attemptId, { position, language, question });
       setTurns((current) => [...current, { question, reply: reply.slice(0, explainLimits.maxReply) }]);
       setAsk("");
     } catch (cause) {

@@ -1,9 +1,10 @@
 -- Exampeak: pausing a timed custom test.
 --
--- Run this in the Supabase SQL editor after 0020_student_tests_and_reports.sql
--- (or run all of run-all.sql, which now ends with it). Nothing already in the
--- database changes: test_attempts gains two columns, and every attempt so far
--- reads as never paused.
+-- Run this in the Supabase SQL editor on its own, after
+-- 0020_student_tests_and_reports.sql. On a project that already has students
+-- on it, do not run all of run-all.sql instead (see the README). Nothing
+-- already in the database changes: test_attempts gains two columns, and every
+-- attempt so far reads as never paused.
 --
 -- From the session with Nihad on 25 November 2026: a tester preparing for the
 -- SAT asked for a pause button, to finish every question while still

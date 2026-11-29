@@ -10,6 +10,7 @@ import { QuestionForm, type QuestionCarryOver, type QuestionFormHandle } from ".
 import { adminText } from "../components/adminText";
 import { fill } from "../features/friends/fill";
 import { ApiError } from "../services/apiClient";
+import { MarkingCheck } from "../features/admin/MarkingCheck";
 import {
   adminLogin,
   adminLogout,
@@ -165,6 +166,7 @@ export function AdminPage() {
   const [bank, setBank] = useState<{ total: number; written: number } | null>(null);
   const [storageMode, setStorageMode] = useState<string>("");
   const [writtenMarking, setWrittenMarking] = useState(true);
+  const [markingProvider, setMarkingProvider] = useState<"openai" | "gemini" | null | undefined>(undefined);
   // The ChatGPT model that writes questions, or null when none is set up.
   const [aiModel, setAiModel] = useState<string | null>(null);
   // What it has written since the dashboard was opened. Kept here, so it is
@@ -321,6 +323,7 @@ export function AdminPage() {
       setBank(data.bank ?? null);
       setStorageMode(data.storageMode);
       setWrittenMarking(data.writtenMarking ?? true);
+      setMarkingProvider(data.markingProvider);
       setAiModel(data.ai?.model ?? null);
       // Re-read on every listing rather than only at sign-in: the token outlives
       // a page reload, so a warning that arrived once with the login reply was
@@ -738,12 +741,11 @@ export function AdminPage() {
         )}
 
         {/* About the bank, not the list on screen, which may be filtered. */}
-        {!writtenMarking && (bank ? bank.written > 0 : questions.some((question) => question.type === "open-ended")) && (
-          <p className="warning-banner">
-            AI marking is not set up, so written (open-ended) questions are kept out of tests until it
-            is. Add GEMINI_API_KEY to <code>.env</code> and restart the API to switch it on.
-          </p>
-        )}
+        {/*
+          * Always shown once the listing has loaded, so an admin can check the
+          * live key at any time. Without a key it still warns, as before.
+          */}
+        {storageMode && <MarkingCheck provider={writtenMarking ? markingProvider ?? "gemini" : null} />}
 
         {usingDefaultPassword && (
           <p className="warning-banner">

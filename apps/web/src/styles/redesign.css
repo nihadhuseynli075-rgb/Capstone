@@ -2615,18 +2615,19 @@ html[data-theme="dark"] body:has(.dashboard) {
 }
 
 /* The admin link in the footer: there for those who look for it, quiet for
-   everyone else. Smaller and fainter than Privacy and Terms beside it, and
-   only shown fully on hover or keyboard focus. */
+   everyone else. Smaller than Privacy and Terms beside it, in the muted
+   colour, and underlined on hover or keyboard focus. It was also faded to 55%
+   opacity, which left 2.26:1 against the page in the light theme and 3.24:1 in
+   the dark one (BUG-054, 26 Nov 2026), so it is not faded: the muted colour is
+   the page's own and reads at 4.5:1 or better in both. */
 .app-footer .footer-links .footer-admin-link {
   font-size: 0.8em;
   color: var(--muted);
-  opacity: 0.55;
   text-decoration: none;
 }
 
 .app-footer .footer-links .footer-admin-link:hover,
 .app-footer .footer-links .footer-admin-link:focus-visible {
-  opacity: 1;
   text-decoration: underline;
 }
 
@@ -2950,4 +2951,20 @@ html[data-theme="dark"] body:has(.dashboard) {
 
 .admin-ai-form button {
   justify-self: start;
+}
+
+/* The admin dashboard's AI marking banner: the message, then its check button. */
+.marking-check {
+  display: grid;
+  gap: 8px;
+}
+.marking-check p {
+  margin: 0;
+}
+.marking-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }

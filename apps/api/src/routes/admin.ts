@@ -36,6 +36,7 @@ import {
   updatePassage
 } from "../repositories/passageRepository";
 import { writeQuestions } from "../services/aiQuestions";
+import { checkWrittenMarking, markingProvider } from "../services/writtenMarking";
 import { createLoginLimiter } from "../services/loginLimiter";
 import { OpenAiError, openAiFromEnv } from "../services/openai";
 import { createRateLimiter } from "../services/rateLimiter";
@@ -334,9 +335,48 @@ adminRouter.get("/questions", requireAdmin, async (request, response, next) => {
       usingDefaultPassword: env.adminPasswordIsDefault,
       // Without the AI marker, written questions are kept out of tests.
       writtenMarking: writtenMarkingEnabled,
+      // Which service marks them, for the dashboard's AI marking panel.
+      markingProvider: markingProvider(),
       // Whether the Write with AI tab can be used, and with which model.
       ai: aiEnabled ? { model: env.openaiModel } : null
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Live checks an hour. Each is one paid request to the marker, and the
+ * dashboard's password is shared, so a held-down button cannot spend credit.
+ */
+const markingCheckLimiter = createRateLimiter({ maxRequests: 30, windowMs: 60 * 60 * 1000 });
+
+/**
+ * Marks a made-up answer with the API's own key, so an admin can see on the
+ * live site that written marking really works: that the key is set, and that
+ * Gemini or ChatGPT accepts it. The listing above only says a key is set.
+ */
+adminRouter.post("/marking-check", requireAdmin, async (_request, response, next) => {
+  if (!markingProvider()) {
+    return response.json({
+      provider: null,
+      model: null,
+      ok: false,
+      score: null,
+      feedback: null,
+      reason: "No AI marking key is set. Add GEMINI_API_KEY (or OPENAI_API_KEY) to the API's settings and restart it.",
+      ms: 0
+    });
+  }
+
+  const waitMs = markingCheckLimiter.take("admin");
+  if (waitMs > 0) {
+    response.setHeader("Retry-After", String(Math.ceil(waitMs / 1000)));
+    return response.status(429).json({ message: "That check has been run a lot in the last hour. Try again later." });
+  }
+
+  try {
+    response.json(await checkWrittenMarking());
   } catch (error) {
     next(error);
   }

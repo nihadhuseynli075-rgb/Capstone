@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { AttemptComparison, QuestionReview, TopicPerformance } from "@grade9/shared";
-import { fullMockSector, readableAnswer, subjectsCovered } from "@grade9/shared";
+import { countsForProgress, fullMockSector, readableAnswer, subjectsCovered } from "@grade9/shared";
 import { navigate, replaceRoute } from "../app/router";
 import { useAuth } from "../features/auth/AuthContext";
 import { SignInAgainButton } from "../features/auth/SignInAgainButton";
@@ -361,7 +361,12 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
           </p>
           {!scored && <p>{t("results.notScoredKept")}</p>}
 
-          {scored && view.comparison && (
+          {/* Not for a test with a question the student wrote: it is not
+              measured against the bank's tests, so there is no best to say
+              it beat or matched (see countsForProgress). */}
+          {scored &&
+            view.comparison &&
+            countsForProgress({ topicIds: view.topicBreakdown.map((topic) => topic.topicId) }) && (
             <p
               className={`comparison ${
                 view.comparison.isPersonalBest || view.comparison.matchedBest ? "best" : ""

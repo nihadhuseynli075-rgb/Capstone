@@ -47,15 +47,16 @@ function client(): SupabaseClient {
 /**
  * A friends query's failure, worded for whoever has to fix it.
  *
- * The one to expect is `run-all.sql` not having been run since friends were
- * added to the app, which leaves no `friendships` table to ask, or since
- * usernames were, which leaves `profiles` without the column. Saying which
- * file fixes it is worth more than the raw message on its own.
+ * The one to expect is a migration not having been run since friends were
+ * added to the app (0005, 0006 and 0013), which leaves no `friendships` table
+ * to ask, or since usernames were (0012), which leaves `profiles` without the
+ * column. Saying which files fix it is worth more than the raw message on its
+ * own.
  */
 function friendsError(action: string, error: { code?: string; message: string }): Error {
   const missing = ["42P01", "PGRST205", "42703", "PGRST204"].includes(error.code ?? "");
   const hint = missing
-    ? " Part of the database is missing: run supabase/run-all.sql in the Supabase SQL editor."
+    ? " Part of the database is missing: run the files in supabase/migrations that this project has not had yet (friends are 0005, 0006 and 0013, usernames 0012), one file at a time, in the Supabase SQL editor."
     : "";
   // The database's own wording names tables and columns, so it is kept for
   // the log; the reader is told what failed and, when it is setup, the fix.
@@ -237,7 +238,10 @@ async function submittedTests(studentKeys: string[]): Promise<Map<string, Submit
   while (total === null || read < total) {
     const { data, error, count } = await client()
       .from("test_attempts")
-      .select("student_key, score, total_marks, total_questions, percentage, difficulty_mode, submitted_at", {
+      // topic_ids tells a test with a question the student wrote (see
+      // countsForProgress). It is a column of the first migration, so this
+      // read works on a database that has not run 0020.
+      .select("student_key, score, total_marks, total_questions, percentage, difficulty_mode, submitted_at, topic_ids", {
         count: "exact"
       })
       .in("student_key", studentKeys)
@@ -259,7 +263,8 @@ async function submittedTests(studentKeys: string[]): Promise<Map<string, Submit
         totalQuestions: (row.total_questions ?? 0) as number,
         percentage: Number(row.percentage ?? 0),
         difficultyMode: row.difficulty_mode as DifficultyMode,
-        submittedAt: row.submitted_at as string
+        submittedAt: row.submitted_at as string,
+        topicIds: (row.topic_ids ?? []) as string[]
       });
       byStudent.set(row.student_key as string, tests);
     }

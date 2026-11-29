@@ -3,7 +3,6 @@ import type {
   CustomDifficulty,
   Difficulty,
   DifficultyMode,
-  ExplainTurn,
   MockTest,
   PauseState,
   QuestionReview,
@@ -274,10 +273,14 @@ export function setTestPaused(attemptId: string, paused: boolean): Promise<Pause
   );
 }
 
-/** Asks ChatGPT about a question of a handed-in paper: an explanation, or a follow-up to one. */
+/**
+ * Asks ChatGPT about a question of a handed-in paper: an explanation, or a
+ * follow-up to one. The exchange so far is not sent: the API keeps it, and
+ * counts the replies, itself.
+ */
 export function explainQuestion(
   attemptId: string,
-  request: { position: number; language: SiteLanguage; question: string; earlier: ExplainTurn[] }
+  request: { position: number; language: SiteLanguage; question: string }
 ): Promise<{ reply: string }> {
   return asPaperOwner((studentKey, token) =>
     apiRequest<{ reply: string }>(`/api/tests/${encodeURIComponent(attemptId)}/explain`, {

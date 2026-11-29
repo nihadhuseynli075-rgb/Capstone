@@ -1,6 +1,15 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { MockTest, PauseState, QuestionType, ReportReason, Sector, TestResult, TestSettings } from "@grade9/shared";
+import type {
+  ExplainTurn,
+  MockTest,
+  PauseState,
+  QuestionType,
+  ReportReason,
+  Sector,
+  TestResult,
+  TestSettings
+} from "@grade9/shared";
 import {
   canPause,
   customDifficulties,
@@ -35,11 +44,12 @@ import {
 } from "../repositories/attemptRepository";
 import { pausedSecondsAfter, secondsRun } from "../services/attemptClock";
 import { compareToPrevious, markAttempt, resolveAnswers, writtenAnswersToMark } from "../services/marking";
-import { generateMockTest, toAttemptQuestion, toExamQuestion } from "../services/mockTestGenerator";
+import { generateMockTest, recordedDifficultyMode, toAttemptQuestion, toExamQuestion } from "../services/mockTestGenerator";
 import { aiEnabled, env } from "../lib/env";
 import { examPassages } from "../repositories/passageRepository";
 import { getQuestion } from "../repositories/questionRepository";
-import { explainMistake } from "../services/aiExplain";
+import { explainChecked } from "../services/aiExplain";
+import { createExplainExchanges } from "../services/explainExchanges";
 import { OpenAiError, openAiFromEnv } from "../services/openai";
 import { createRateLimiter } from "../services/rateLimiter";
 import { loadQuestionImage, markWrittenAnswers } from "../services/writtenMarking";
@@ -263,9 +273,14 @@ testsRouter.post("/generate", async (request, response, next) => {
 
     // Record the size actually served, so a short test still marks out of the
     // right total, and give it the time its questions are worth: a mock that
-    // found 14 of 75 questions should not leave 90 minutes on the clock.
+    // found 14 of 75 questions should not leave 90 minutes on the clock. And
+    // the level it really was: a preset the bank could not give a single
+    // question of its own level for is recorded as custom, since a "Hard" test
+    // of medium and easy questions otherwise outranked everything in "best
+    // test so far" (BUG-051).
     const served: TestSettings = {
       ...settings,
+      difficultyMode: recordedDifficultyMode(settings.difficultyMode, generated.questions),
       questionCount: generated.questions.length,
       timeLimitMinutes: timeForServed(settings.timeLimitMinutes, generated.questions.length, settings.questionCount)
     };
@@ -591,7 +606,8 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
             percentage: marked.percentage,
             totalMarks: marked.totalMarks,
             totalQuestions: marked.totalQuestions,
-            difficultyMode: attempt.settings.difficultyMode
+            difficultyMode: attempt.settings.difficultyMode,
+            topicIds: attempt.settings.topicIds
           },
           history
         )
@@ -941,19 +957,13 @@ const explainSchema = z.object({
   position: z.number().int().min(0),
   language: z.enum(siteLanguages).default("en"),
   // Blank asks for the explanation itself; anything else is a follow-up.
-  question: z.string().trim().max(explainLimits.maxQuestion).default(""),
-  // The exchange so far, kept by the browser rather than stored. Its replies
-  // come back as material to work from, like everything else the browser
-  // sends, so a made-up one changes only that student's own next reply.
-  earlier: z
-    .array(
-      z.object({
-        question: z.string().trim().max(explainLimits.maxQuestion),
-        reply: z.string().trim().min(1).max(explainLimits.maxReply)
-      })
-    )
-    .max(explainLimits.maxTurns - 1)
-    .default([])
+  question: z.string().trim().max(explainLimits.maxQuestion).default("")
+  // There is no `earlier` any more. The browser used to send the exchange so
+  // far back with each follow-up, and a reply made up there reached the model
+  // as its own words without being checked, while the limit of replies was
+  // only the browser's own count (BUG-045). The API keeps the exchange now
+  // (see explainExchanges). A page from before that still sends the field; it
+  // is dropped here, as every field this schema does not name is.
 });
 
 /**
@@ -967,6 +977,9 @@ const explainPerStudent = createRateLimiter({ maxRequests: 30, windowMs: 60 * 60
 const explainPerAddress = createRateLimiter({ maxRequests: 150, windowMs: 60 * 60 * 1000 });
 const explainPerDay = createRateLimiter({ maxRequests: env.aiDailyExplanations, windowMs: 24 * 60 * 60 * 1000 });
 
+/** The replies given so far for each question of each paper, and how many a question may have (see explainExchanges). */
+const explainExchanges = createExplainExchanges();
+
 /**
  * Explains a question of a handed-in paper, or answers a follow-up about it
  * (session of 25 Nov 2026). Only the student who sat the paper, and only once
@@ -975,7 +988,7 @@ const explainPerDay = createRateLimiter({ maxRequests: env.aiDailyExplanations, 
 testsRouter.post("/:attemptId/explain", async (request, response, next) => {
   const parsed = explainSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json({ message: "That question could not be sent." });
-  const { studentKey, position, language, question: ask, earlier } = parsed.data;
+  const { studentKey, position, language, question: ask } = parsed.data;
 
   const unavailable = { code: "ai-unavailable", message: "The AI explanation is not available just now." };
   const openai = openAiFromEnv();
@@ -1003,39 +1016,61 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
     const question = attempt.questions.find((item) => item.position === position);
     if (!question) return response.status(404).json({ message: "That question is not on this test." });
 
-    // The narrowest first, so a student over their own allowance does not eat
-    // into what a whole room, or everyone, shares.
-    if (explainPerStudent.take(studentKey) > 0 || explainPerAddress.take(addressOf(request)) > 0) {
-      return response.status(429).json({
-        code: "too-many-explanations",
-        message: "You have asked for a lot of explanations in the last hour. Wait a while, then try again."
+    // The narrowest limit first, and the narrowest of all is the question's
+    // own: the API counts its replies and holds the exchange itself, so
+    // nothing the browser sends can raise the count or change what the model
+    // is told it said (BUG-045). A refusal here costs the student none of the
+    // allowances below.
+    const claim = explainExchanges.claim(`${attempt.id}:${position}`);
+    if ("refused" in claim) {
+      return claim.refused === "full"
+        ? response.status(409).json({ code: "explain-full", message: "That question has had as many replies as it can." })
+        : response.status(429).json({
+            code: "too-many-explanations",
+            message: "A reply to this question is already being written. Wait for it, then ask again."
+          });
+    }
+
+    // The turn is held until it ends, with the reply to keep or with none.
+    let kept: ExplainTurn | null = null;
+    try {
+      // Then the student's own allowance, so a student over it does not eat
+      // into what a whole room, or everyone, shares.
+      if (explainPerStudent.take(studentKey) > 0 || explainPerAddress.take(addressOf(request)) > 0) {
+        return response.status(429).json({
+          code: "too-many-explanations",
+          message: "You have asked for a lot of explanations in the last hour. Wait a while, then try again."
+        });
+      }
+      if (explainPerDay.take("everyone") > 0) {
+        console.warn(`[ai] The day's ${env.aiDailyExplanations} explanations are used up.`);
+        return response.status(503).json(unavailable);
+      }
+
+      // The reading text is not copied onto the attempt, so it comes from the
+      // bank. One that has gone leaves the explanation to say it cannot see it.
+      const passage = await (async () => {
+        if (!question.questionId) return null;
+        const passageId = (await getQuestion(question.questionId))?.passageId;
+        return passageId ? ((await examPassages([passageId])).get(passageId) ?? null) : null;
+      })().catch((error: unknown) => {
+        console.error("[ai] A question's reading text could not be read:", error);
+        return null;
       });
-    }
-    if (explainPerDay.take("everyone") > 0) {
-      console.warn(`[ai] The day's ${env.aiDailyExplanations} explanations are used up.`);
-      return response.status(503).json(unavailable);
-    }
 
-    // The reading text is not copied onto the attempt, so it comes from the
-    // bank. One that has gone leaves the explanation to say it cannot see it.
-    const passage = await (async () => {
-      if (!question.questionId) return null;
-      const passageId = (await getQuestion(question.questionId))?.passageId;
-      return passageId ? ((await examPassages([passageId])).get(passageId) ?? null) : null;
-    })().catch((error: unknown) => {
-      console.error("[ai] A question's reading text could not be read:", error);
-      return null;
-    });
-
-    const explained = await explainMistake(
-      question,
-      { ask, earlier, language, passage, loadImage: loadQuestionImage },
-      openai
-    );
-    if ("declined" in explained) {
-      return response.status(422).json({ code: "ai-declined", message: "That could not be answered here." });
+      const explained = await explainChecked(
+        question,
+        { ask, earlier: claim.slot.turns, language, passage, loadImage: loadQuestionImage },
+        openai
+      );
+      if ("declined" in explained) {
+        return response.status(422).json({ code: "ai-declined", message: "That could not be answered here." });
+      }
+      kept = { question: ask, reply: explained.reply };
+      response.json({ reply: explained.reply });
+    } finally {
+      claim.slot.end(kept);
     }
-    response.json({ reply: explained.reply });
   } catch (error) {
     if (error instanceof OpenAiError) {
       if (error.kind === "refused") {

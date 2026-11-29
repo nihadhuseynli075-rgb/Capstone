@@ -736,11 +736,16 @@ function OwnEditor({
           <img className="maker-picture" src={own.imageUrl} alt={fill(t("maker.pictureAlt"), { n: String(number) })} />
         )}
         <div className="maker-picture-actions">
+          {/* Hidden outright, and opened by the button beside it, as the profile
+              photo's is (PhotoPanel). Kept on screen only by the visually-hidden
+              class, it lost to the rule that gives every file input the full
+              width, sat 61px to the right of the phone's edge, scrolled the
+              page sideways, and was a Tab stop with no label (BUG-047). */}
           <input
             ref={fileRef}
             type="file"
             accept="image/png,image/jpeg,image/webp"
-            className="visually-hidden"
+            hidden
             id={`${id}-picture`}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];

@@ -392,3 +392,52 @@ describe("compareToPrevious", () => {
     assert.equal(comparison.previousBest?.percentage, 0);
   });
 });
+
+describe("tests with a question a student wrote", () => {
+  // The answer key of such a test is its maker's own, so the figure it gives
+  // says nothing about how the student does against the bank (BUG-052).
+  const OWN = ["student-made"];
+
+  test("one the student wrote is no new personal best, however well it went", () => {
+    const history = [summary({ id: "bank", score: 0, percentage: 0 })];
+    const current = { percentage: 100, totalMarks: 1, totalQuestions: 1, difficultyMode: "easy" as const, topicIds: OWN };
+
+    const comparison = compareToPrevious(current, history);
+
+    assert.equal(comparison.isPersonalBest, false);
+    assert.equal(comparison.matchedBest, false);
+    assert.equal(comparison.previousBest?.percentage, 0, "still shows the best of the tests that count");
+  });
+
+  test("it is not a best to beat either: a bank test after it is still the first", () => {
+    const history = [summary({ id: "own", percentage: 100, topicIds: OWN })];
+    const current = { percentage: 40, totalMarks: 10, totalQuestions: 10, difficultyMode: "medium" as const, topicIds: ["algebra"] };
+
+    assert.deepEqual(compareToPrevious(current, history), { isPersonalBest: true, matchedBest: false, previousBest: null });
+  });
+
+  test("a bank test is matched against the best of the tests that count, not against the one it never could match", () => {
+    const history = [
+      summary({ id: "bank", percentage: 80 }),
+      summary({ id: "own", percentage: 95, topicIds: OWN, submittedAt: "2026-09-05T10:00:00.000Z" })
+    ];
+    const current = { percentage: 80, totalMarks: 10, totalQuestions: 10, difficultyMode: "medium" as const, topicIds: ["algebra"] };
+
+    const comparison = compareToPrevious(current, history);
+
+    assert.equal(comparison.matchedBest, true);
+    assert.equal(comparison.previousBest?.takenAt, "2026-09-01T10:00:00.000Z");
+  });
+
+  test("a paper with one question of its own among bank questions counts as theirs", () => {
+    const current = { percentage: 90, totalMarks: 10, totalQuestions: 10, difficultyMode: "custom" as const, topicIds: ["algebra", "student-made"] };
+
+    assert.equal(compareToPrevious(current, [summary({ percentage: 10 })]).isPersonalBest, false);
+  });
+
+  test("a result that says nothing of its topics is compared as it always was", () => {
+    const current = { percentage: 90, totalMarks: 10, totalQuestions: 10, difficultyMode: "medium" as const };
+
+    assert.equal(compareToPrevious(current, [summary({ percentage: 10 })]).isPersonalBest, true);
+  });
+});

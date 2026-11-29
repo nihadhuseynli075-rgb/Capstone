@@ -8,6 +8,10 @@ import { photoTypeOf } from "./profilePhotos";
  * Storing a question's picture: the admin's for the bank, and a student's for
  * a test they made. Both go to the same bucket under a random name, with the
  * same checks, so one place decides what a question picture may be.
+ *
+ * The admin's sit at the top of the bucket. A student's go in a folder named
+ * after their account (the `folder` below), which is what lets them be told
+ * apart, and deleted with the test or the account (see testPictures).
  */
 
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -23,7 +27,7 @@ export type ImageUpload = z.infer<typeof imageUploadSchema>;
 /** Either the stored picture's link, or why it was refused, with the status to answer with. */
 export type StoredImage = { imageUrl: string } | { status: number; message: string };
 
-export async function storeQuestionImage(upload: ImageUpload): Promise<StoredImage> {
+export async function storeQuestionImage(upload: ImageUpload, folder?: string): Promise<StoredImage> {
   const buffer = Buffer.from(upload.dataBase64, "base64");
 
   if (buffer.byteLength === 0) {
@@ -53,7 +57,8 @@ export async function storeQuestionImage(upload: ImageUpload): Promise<StoredIma
     return { imageUrl: `data:${type.contentType};base64,${upload.dataBase64}` };
   }
 
-  const path = `${randomUUID()}.${type.extension}`;
+  const name = `${randomUUID()}.${type.extension}`;
+  const path = folder ? `${folder}/${name}` : name;
 
   const { error } = await supabaseAdmin.storage
     .from(env.questionImageBucket)

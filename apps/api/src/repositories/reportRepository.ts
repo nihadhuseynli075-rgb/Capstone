@@ -41,7 +41,7 @@ const memoryReports = new Map<string, StoredReport>();
 function reportsError(action: string, error: { code?: string; message: string }): Error {
   const missing = ["42P01", "PGRST205", "42703", "PGRST204"].includes(error.code ?? "");
   const hint = missing
-    ? " Part of the database is missing: run supabase/run-all.sql (or migration 0020) in the Supabase SQL editor."
+    ? " Part of the database is missing: run migration 0020 (supabase/migrations/0020_student_tests_and_reports.sql) in the Supabase SQL editor."
     : "";
   return new PublicError(`Failed to ${action}.${hint}`, error.message);
 }

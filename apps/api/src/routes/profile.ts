@@ -30,6 +30,7 @@ import {
   storedPhotoPath,
   withSignedPhoto
 } from "../services/profilePhotos";
+import { bucketShelf, removeAllPictures } from "../services/testPictures";
 import { checkUsername, takenRefusal } from "../services/usernames";
 
 /**
@@ -63,21 +64,27 @@ profileRouter.use(
 /**
  * Deletes an account and everything that belongs to it.
  *
- * Photos first, then test history, then the account itself. Each step is
- * safe to repeat, and the account goes last: if anything before it fails, the
- * student can still sign in and try again, rather than being left with photos
- * or tests that no account can reach any more.
+ * Photos first, then the pictures in the tests the student made, then test
+ * history, then the account itself. Each step is safe to repeat, and the
+ * account goes last: if anything before it fails, the student can still sign
+ * in and try again, rather than being left with photos or tests that no
+ * account can reach any more. (The tests themselves go with the account, by
+ * the database; their pictures are in the bucket, which it cannot reach.)
  */
 async function eraseAccount(id: string): Promise<void> {
   await removePhotos(id);
+  await removeAllPictures(bucketShelf(), id);
   await deleteAttemptsFor(id);
   await deleteAccount(id);
   forgetAccount(id);
 
-  // A photo uploaded by another tab while this was running would otherwise
-  // outlive the account, in the bucket, with nothing left to sweep it.
+  // A photo or a picture uploaded by another tab while this was running would
+  // otherwise outlive the account, in the bucket, with nothing left to sweep it.
   await removePhotos(id).catch((error: Error) => {
     console.error(`[api] Could not sweep photos after deleting ${id}: ${error.message}`);
+  });
+  await removeAllPictures(bucketShelf(), id).catch((error: Error) => {
+    console.error(`[api] Could not sweep test pictures after deleting ${id}: ${error.message}`);
   });
 }
 

@@ -878,6 +878,28 @@ export function attemptScoreValue(attempt: {
 }
 
 /**
+ * The topic every question a student wrote for a test is filed under, on the
+ * paper, in results and in history. It is kept on the attempt itself (in its
+ * topic list), so it is still there after the test is deleted.
+ */
+export const OWN_QUESTION_TOPIC = "student-made";
+
+/**
+ * Whether a test counts towards a student's best, their average and the
+ * comparison with friends.
+ *
+ * A test with a question the student wrote has an answer key its maker chose
+ * and its sitter may well know: a one-question test of their own was a "New
+ * personal best" over a bank test (BUG-052, 26 Nov 2026). Such a test is
+ * still in the history and still has its result; it is only not measured
+ * against the bank's tests. A result that does not say which topics it held
+ * (one saved before this) is counted, as it always was.
+ */
+export function countsForProgress(attempt: { topicIds?: readonly string[] }): boolean {
+  return !(attempt.topicIds ?? []).includes(OWN_QUESTION_TOPIC);
+}
+
+/**
  * What one student can see of another: a name, a username and a photo, and
  * nothing else.
  *
@@ -1373,7 +1395,8 @@ export interface ExplainTurn {
 
 /**
  * Limits on asking about a mistake, read by the API and the results page. The
- * turns go back with every follow-up, so they are capped: each one is paid for.
+ * API keeps the exchange and counts the turns, and puts them all to the model
+ * with every follow-up, so they are capped: each one is paid for.
  */
 export const explainLimits = {
   maxQuestion: 300,
