@@ -1409,7 +1409,15 @@ label {
 
 .score-hero .score-figure {
   position: relative;
+  /* Fixed size, always a column: the older 900px rule in global.css
+     (flex: 1 1 100%; flex-direction: row) otherwise squashes the ring into a
+     pill on phones and stretches it into an oval on tablets. */
+  flex: none;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: 0;
+  aspect-ratio: 1;
   width: 200px;
   height: 200px;
   min-width: 200px;
@@ -2843,17 +2851,18 @@ html[data-theme="dark"] body:has(.dashboard) {
 }
 
 @media (max-width: 640px) {
-  /* Three things beside the title left it a word wide, so it takes a line of
-     its own and the clock, Pause and Finish share the next. */
-  .exam-bar:has(.exam-pause) {
+  /* The clock and Finish (and Pause, on a custom test) beside the title left
+     it one letter wide on a phone, so it takes a line of its own and the
+     buttons share the next. */
+  .exam-bar {
     gap: 8px;
   }
 
-  .exam-bar:has(.exam-pause) .exam-heading {
+  .exam-bar .exam-heading {
     flex: 1 0 100%;
   }
 
-  .exam-bar:has(.exam-pause) .exam-timer {
+  .exam-bar .exam-timer {
     margin-left: 0;
     margin-right: auto;
     padding: 8px 12px;
