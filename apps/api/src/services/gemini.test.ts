@@ -168,4 +168,13 @@ describe("createGeminiClient", () => {
     await fresh.isFlagged("Why is it 8?");
     assert.deepEqual(received[1].body.generationConfig.thinkingConfig, { thinkingLevel: "low" });
   });
+
+  it("caps the reply at the caller's limit plus room for thinking", async () => {
+    received.length = 0;
+    answer = () => replyWith(JSON.stringify({ reply: "Short." }));
+    await client.askForJson(request);
+    assert.equal(received[0].body.generationConfig.maxOutputTokens, 100 + 24_576);
+    await client.askForJson({ ...request, thinking: "low" });
+    assert.equal(received[1].body.generationConfig.maxOutputTokens, 100 + 2_048);
+  });
 });

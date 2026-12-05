@@ -92,3 +92,17 @@ limit. Fix (patch: `_internal/fixes-2026-12-05-explain-timeout.patch`):
 Suggested commit: `fix: stop Explain with AI timing out on Gemini`.
 Verified: typecheck, build, 516 unit tests, smoke:supabase 743 PASS.
 After deploy, re-run the guest check (sit, hand in, Explain) and expect 200.
+
+## 5 Dec 2026: Gemini output cap (uncommitted)
+
+After 33208fe went live, the guest check still failed: 503 `ai-error`,
+`reason: "unreachable"` after 120.6 s (the new limit), with low thinking.
+Likeliest cause: a runaway JSON reply with no output limit. Fix (patch:
+`_internal/fixes-2026-12-05-gemini-output-cap.patch`): Gemini now gets
+`maxOutputTokens` = the caller's limit + 2,048 (low thinking) or 24,576
+(default thinking), so a loop stops as MAX_TOKENS and is asked once more.
+Not tested against real Gemini (no key here). If Explain still times out
+after this deploy, the cause is the key or the model, not the reply.
+
+Suggested commit: `fix: cap Gemini replies so a runaway answer cannot hang Explain`.
+Verified: typecheck, build, 517 unit tests, smoke:supabase 743 PASS.

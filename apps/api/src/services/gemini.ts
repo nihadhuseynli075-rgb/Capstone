@@ -41,6 +41,13 @@ const DEFAULT_TIMEOUT_MS = 60_000;
  * retried, because the student has already waited the whole limit.
  */
 const RETRIES = 3;
+/**
+ * Tokens of thinking allowed on top of what a caller asks for its answer:
+ * plenty at the model's own level for writing and marking, less when told
+ * to think little. Generous on purpose; they only bound a runaway reply.
+ */
+const THINKING_ROOM = 24_576;
+const LOW_THINKING_ROOM = 2_048;
 /** The longest a Retry-After header is obeyed for, so one reply cannot hold a request for minutes. */
 const MAX_RETRY_AFTER_MS = 8_000;
 
@@ -104,13 +111,16 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
 
   /** The request body, with a thinking level when one is asked for and the model takes it. */
   function bodyFor(request: JsonRequest): unknown {
-    // No maxOutputTokens: this model thinks before it answers, and the
-    // thinking counts against that limit, so the figures sized for ChatGPT
-    // cut replies off. The schema and each caller's own length checks bound
-    // what is kept.
+    // The caller's limit is for the answer alone, and this model's thinking
+    // counts against Gemini's limit too, so room for it is added on top.
+    // Without any limit (as until 5 Dec 2026) a reply caught in a loop, as
+    // JSON full of LaTeX backslashes can be, runs on for minutes: the likeliest
+    // reason Explain sat the whole two minutes on the live site and failed.
+    // With one it stops as MAX_TOKENS and is asked for again (see askForJson).
     const generationConfig: Record<string, unknown> = {
       responseMimeType: "application/json",
-      responseJsonSchema: request.schema
+      responseJsonSchema: request.schema,
+      maxOutputTokens: request.maxOutputTokens + (request.thinking === "low" ? LOW_THINKING_ROOM : THINKING_ROOM)
     };
     // Thinking at the default level took an explanation past the whole
     // minute on the live site (5 Dec 2026, reason "unreachable" after 67 s).
