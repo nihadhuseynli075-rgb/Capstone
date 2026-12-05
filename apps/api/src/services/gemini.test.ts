@@ -22,6 +22,7 @@ const stub = http.createServer((request, response) => {
 });
 
 let client: OpenAiClient;
+const baseUrl = () => `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
 
 before(async () => {
   await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
@@ -141,5 +142,30 @@ describe("createGeminiClient", () => {
     answer = () => replyWith("", "SAFETY");
     await assert.rejects(client.askForJson(request), (error: OpenAiError) => error.kind === "refused");
     assert.equal(received.length, 1);
+  });
+
+  it("asks for low thinking when told to, and drops it for a model that refuses it", async () => {
+    received.length = 0;
+    answer = (body) =>
+      body.generationConfig.thinkingConfig
+        ? { status: 400, body: { error: { message: "Thinking level is not supported for this model." } } }
+        : replyWith(JSON.stringify({ reply: "Quick." }));
+    assert.deepEqual((await client.askForJson({ ...request, thinking: "low" })).value, { reply: "Quick." });
+    assert.deepEqual(received[0].body.generationConfig.thinkingConfig, { thinkingLevel: "low" });
+    assert.equal(received[1].body.generationConfig.thinkingConfig, undefined);
+
+    received.length = 0;
+    await client.askForJson({ ...request, thinking: "low" });
+    assert.equal(received.length, 1, "once refused, the level is not sent again");
+  });
+
+  it("sends no thinking level unless asked, and moderation asks for low", async () => {
+    const fresh = createGeminiClient({ apiKey: "k", baseUrl: baseUrl(), retryDelayMs: 1 });
+    received.length = 0;
+    answer = () => replyWith(JSON.stringify({ flagged: false }));
+    await fresh.askForJson(request);
+    assert.equal(received[0].body.generationConfig.thinkingConfig, undefined);
+    await fresh.isFlagged("Why is it 8?");
+    assert.deepEqual(received[1].body.generationConfig.thinkingConfig, { thinkingLevel: "low" });
   });
 });

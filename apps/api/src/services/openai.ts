@@ -35,6 +35,13 @@ export interface JsonRequest {
   schema: Record<string, unknown>;
   maxOutputTokens: number;
   timeoutMs?: number;
+  /**
+   * How hard the model thinks, where the service lets it be told: "low" for
+   * a task that needs speed more than depth (an explanation of a question
+   * whose answer is given, a moderation check). Absent is the model's own
+   * default. Gemini reads it; ChatGPT ignores it.
+   */
+  thinking?: "low";
 }
 
 export interface JsonReply {

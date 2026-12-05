@@ -79,3 +79,16 @@ preview route sweep (15 routes, no console errors).
    report a question, and check Reported questions in the admin dashboard.
 
 Evidence: `~/Crimson/qa-evidence/Nihad-2026-11-18/cleanup/` (18 screenshots).
+
+## 5 Dec 2026: Explain with AI timed out (uncommitted)
+
+Live check after 33c3cfd: a guest test's Explain answered 503 `ai-error`,
+`reason: "unreachable"` after 67.7 s, i.e. Gemini thinking past the 60 s
+limit. Fix (patch: `_internal/fixes-2026-12-05-explain-timeout.patch`):
+- `JsonRequest.thinking: "low"`, sent to Gemini as `thinkingLevel`, dropped
+  for good if a model refuses it (400 mentioning thinking).
+- Explain asks for low thinking with a 120 s limit; moderation asks for low.
+
+Suggested commit: `fix: stop Explain with AI timing out on Gemini`.
+Verified: typecheck, build, 516 unit tests, smoke:supabase 743 PASS.
+After deploy, re-run the guest check (sit, hand in, Explain) and expect 200.

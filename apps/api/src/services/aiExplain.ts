@@ -146,7 +146,14 @@ export async function explainMistake(
     parts: [...(picture ? [picture] : []), { type: "input_text", text }],
     name: "explanation",
     schema: EXPLAIN_SCHEMA,
-    maxOutputTokens: 6000
+    maxOutputTokens: 6000,
+    // The answer is given, so the model explains rather than solves: low
+    // thinking is enough, and at the default an explanation ran past the
+    // minute on the live site (5 Dec 2026). Two minutes is still allowed,
+    // because a slow reply the student waits for beats an error; the page
+    // shows it is writing all the while.
+    thinking: "low",
+    timeoutMs: 120_000
   });
   console.log(`[ai] explain ${result.model}: ${result.inputTokens} in, ${result.outputTokens} out`);
 

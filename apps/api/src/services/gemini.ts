@@ -95,20 +95,47 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
     }
   }
 
+  /**
+   * Whether this model takes a thinking level. Set false the first time it
+   * refuses one, so a model without the setting (one picked with
+   * GEMINI_MODEL) still answers, just at its own pace.
+   */
+  let thinkingLevelAccepted = true;
+
+  /** The request body, with a thinking level when one is asked for and the model takes it. */
+  function bodyFor(request: JsonRequest): unknown {
+    // No maxOutputTokens: this model thinks before it answers, and the
+    // thinking counts against that limit, so the figures sized for ChatGPT
+    // cut replies off. The schema and each caller's own length checks bound
+    // what is kept.
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: "application/json",
+      responseJsonSchema: request.schema
+    };
+    // Thinking at the default level took an explanation past the whole
+    // minute on the live site (5 Dec 2026, reason "unreachable" after 67 s).
+    if (request.thinking && thinkingLevelAccepted) generationConfig.thinkingConfig = { thinkingLevel: request.thinking };
+    return {
+      systemInstruction: { parts: [{ text: request.instructions }] },
+      contents: [{ role: "user", parts: request.parts.map(toGeminiPart) }],
+      generationConfig
+    };
+  }
+
   /** One request and its answer, read; askForJson below may make two. */
   async function askOnce(request: JsonRequest): Promise<JsonReply> {
-    const reply = await post(
-      {
-        systemInstruction: { parts: [{ text: request.instructions }] },
-        contents: [{ role: "user", parts: request.parts.map(toGeminiPart) }],
-        // No maxOutputTokens: this model thinks before it answers, and the
-        // thinking counts against that limit, so the figures sized for
-        // ChatGPT cut replies off. The schema and each caller's own length
-        // checks bound what is kept.
-        generationConfig: { responseMimeType: "application/json", responseJsonSchema: request.schema }
-      },
-      request.timeoutMs ?? DEFAULT_TIMEOUT_MS
-    );
+    const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let reply: GenerateReply;
+    try {
+      reply = await post(bodyFor(request), timeoutMs);
+    } catch (error) {
+      const refusedLevel =
+        error instanceof OpenAiError && error.status === 400 && /thinking/i.test(error.message) && request.thinking && thinkingLevelAccepted;
+      if (!refusedLevel) throw error;
+      console.warn("[ai] This Gemini model takes no thinking level; asking without one.");
+      thinkingLevelAccepted = false;
+      reply = await post(bodyFor(request), timeoutMs);
+    }
 
     const candidate = reply.candidates?.[0];
     const finishReason = candidate?.finishReason;
@@ -169,7 +196,9 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
           parts: [{ type: "input_text", text: `<text>\n${text}\n</text>` }],
           name: "moderation",
           schema: { type: "object", properties: { flagged: { type: "boolean" } }, required: ["flagged"] },
-          maxOutputTokens: 200
+          maxOutputTokens: 200,
+          // A yes or no about a short text: thinking hard only adds waiting.
+          thinking: "low"
         });
         const flagged = (reply.value as { flagged?: unknown } | null)?.flagged;
         if (typeof flagged !== "boolean") throw new OpenAiError("unreadable", "The moderation reply could not be read.");
