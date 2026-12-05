@@ -22,9 +22,16 @@ Next session: **Sunday 29 November, 10:30am** (time zone not said on the call).
 - [x] ChatGPT: Explain with AI on the results page, Write with AI in the admin
       dashboard (saved as drafts), and marking written answers when its key is
       set. Off until `OPENAI_API_KEY` is set.
-- [ ] **Run `supabase/migrations/0021_pause_custom_tests.sql`** (or
+- [x] **Run `supabase/migrations/0021_pause_custom_tests.sql`** (or
       `run-all.sql`) on the live project, after deploying the API. Until then
-      pausing says it is not available; everything else works.
+      pausing says it is not available; everything else works. (Live, checked
+      5 Dec 2026.)
+- [ ] **Gemini is for adults only.** Its terms (effective 23 Mar 2026) say the
+      API may not be used in a service "directed towards or is likely to be
+      accessed by individuals under the age of 18", with no exception for
+      education. ExamPeak is for 14 to 15-year-olds, so decide with Nihad
+      whether AI stays on for students (OpenAI with under-18 safeguards
+      instead, admin-only Write with AI, or off).
 - [ ] Check with OpenAI's under-18 API guidance before turning the key on for
       students: it expects extra safeguards for minors and, for anyone under 13
       or the age of digital consent, zero data retention.
@@ -65,8 +72,9 @@ Next session: **Wednesday 25 November, 4:00pm Nihad's time (Baku)**.
 - [x] Make a test, My tests, Everyone's tests, a friend's page, sitting a
       friend's test (`0020`, API, web in all three languages).
 - [x] Report a problem on every reviewed question; admin Reported questions tab.
-- [ ] **Run `supabase/migrations/0020_student_tests_and_reports.sql`** (or
-      `run-all.sql`) on the live project, after deploying the API.
+- [x] **Run `supabase/migrations/0020_student_tests_and_reports.sql`** (or
+      `run-all.sql`) on the live project, after deploying the API. (Live,
+      checked 5 Dec 2026.)
 
 ### Nihad
 

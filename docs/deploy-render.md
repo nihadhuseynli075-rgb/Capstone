@@ -153,7 +153,8 @@ rule is what to rely on.)
 
 ## Step 3: connect the two
 
-1. Copy the static site's URL, e.g. `https://exampeak-web.onrender.com`.
+1. Copy the static site's URL from the top of its page. Ours is
+   `https://exampeak.onrender.com`; `exampeak-web.onrender.com` does not exist.
 2. On the **API**, set `WEB_ORIGIN` to exactly that: `https://`, no trailing
    slash, no path. The API compares it character for character and turns away
    every other browser origin in production. Saving redeploys the API.
