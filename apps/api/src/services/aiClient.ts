@@ -19,7 +19,7 @@ export function aiProvider(): AiProvider | null {
 /** The model the chosen service is asked for, for the admin dashboard. */
 export function aiModel(): string | null {
   const provider = aiProvider();
-  return provider === "openai" ? env.openaiModel : provider === "gemini" ? GEMINI_MODEL : null;
+  return provider === "openai" ? env.openaiModel : provider === "gemini" ? (env.geminiModel ?? GEMINI_MODEL) : null;
 }
 
 let geminiClient: OpenAiClient | null = null;
@@ -29,6 +29,10 @@ export function aiClientFromEnv(): OpenAiClient | null {
   const openai = openAiFromEnv();
   if (openai) return openai;
   if (!env.geminiApiKey) return null;
-  geminiClient ??= createGeminiClient({ apiKey: env.geminiApiKey, baseUrl: env.geminiBaseUrl });
+  geminiClient ??= createGeminiClient({
+    apiKey: env.geminiApiKey,
+    baseUrl: env.geminiBaseUrl,
+    model: env.geminiModel ?? GEMINI_MODEL
+  });
   return geminiClient;
 }

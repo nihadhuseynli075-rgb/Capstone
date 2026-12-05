@@ -1,3 +1,23 @@
+# Handoff — 30 Nov 2026: npm audit fix (uncommitted)
+
+The commit gate blocks agent commits here, so `package-lock.json` is left for
+you to commit. The same change is in `_internal/overhaul-2026-11-30-npm-audit.patch`.
+
+`npm audit fix` (no `--force`): body-parser 1.20.8 -> 1.20.9 (high, DoS on the
+live API), qs 6.16.0 -> 6.16.2, shell-quote 1.9.0 -> 1.12.0, concurrently
+9.2.4 -> 9.2.5. Vulnerabilities 7 -> 3. Still open (breaking upgrades): zod
+below 4.6.6 (high; fix is zod 4) and esbuild via vite (dev server only).
+
+Verified after the update: npm ci, typecheck, 505 unit tests, build,
+smoke:supabase 744 PASS.
+
+Suggested commit:
+
+    git add package-lock.json
+    git commit -m "fix: update dependencies flagged by npm audit"
+
+---
+
 # Handoff — 18 Nov 2026 follow-ups (uncommitted)
 
 The commit gate blocks agent commits here, so these 16 files are left for you

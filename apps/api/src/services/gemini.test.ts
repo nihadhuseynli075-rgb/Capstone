@@ -73,14 +73,14 @@ describe("createGeminiClient", () => {
     await assert.rejects(client.askForJson(request), (error: OpenAiError) => error.kind === "incomplete");
   });
 
-  it("an error reply keeps its status, after one retry for a 429", async () => {
+  it("an error reply keeps its status, after three retries for a 429", async () => {
     received.length = 0;
     answer = () => ({ status: 429, body: { error: { status: "RESOURCE_EXHAUSTED" } } });
     await assert.rejects(
       client.askForJson(request),
       (error: OpenAiError) => error.kind === "http" && error.status === 429 && /RESOURCE_EXHAUSTED/.test(error.message)
     );
-    assert.equal(received.length, 2);
+    assert.equal(received.length, 4);
 
     received.length = 0;
     answer = () => ({ status: 400, body: { error: { message: "API key not valid." } } });
@@ -95,5 +95,51 @@ describe("createGeminiClient", () => {
     assert.equal(await client.isFlagged("something harmful"), true);
     answer = () => ({ status: 200, body: { promptFeedback: { blockReason: "SAFETY" } } });
     assert.equal(await client.isFlagged("something blocked"), true);
+  });
+
+  it("an overloaded model (503) is asked again until it answers", async () => {
+    received.length = 0;
+    let calls = 0;
+    answer = () => {
+      calls += 1;
+      return calls < 3
+        ? { status: 503, body: { error: { status: "UNAVAILABLE", message: "The model is overloaded." } } }
+        : replyWith(JSON.stringify({ reply: "Done." }));
+    };
+    assert.deepEqual((await client.askForJson(request)).value, { reply: "Done." });
+    assert.equal(received.length, 3);
+  });
+
+  it("a reply cut short or unreadable is asked for once more, and only once", async () => {
+    received.length = 0;
+    let calls = 0;
+    answer = () => (calls++ === 0 ? replyWith("{", "MAX_TOKENS") : replyWith(JSON.stringify({ reply: "Whole." })));
+    assert.deepEqual((await client.askForJson(request)).value, { reply: "Whole." });
+    assert.equal(received.length, 2);
+
+    received.length = 0;
+    answer = () => replyWith("not json at all");
+    await assert.rejects(client.askForJson(request), (error: OpenAiError) => error.kind === "unreadable");
+    assert.equal(received.length, 2, "two tries, not a loop");
+
+    received.length = 0;
+    answer = () => replyWith("");
+    await assert.rejects(client.askForJson(request), (error: OpenAiError) => error.kind === "incomplete");
+    assert.equal(received.length, 2, "an empty reply is asked for again too");
+  });
+
+  it("LaTeX written with single backslashes is mended, not thrown away", async () => {
+    // What the model sends, backslashes written once: "\s" and "\c" are not
+    // JSON escapes, and "\f" would read as a form feed before "rac".
+    answer = () => replyWith(String.raw`{"reply": "So \(\sqrt{12+4\sqrt{5}} \cdot 2\) and \(\frac{5}{13}\)."}`);
+    const { value } = await client.askForJson(request);
+    assert.deepEqual(value, { reply: String.raw`So \(\sqrt{12+4\sqrt{5}} \cdot 2\) and \(\frac{5}{13}\).` });
+  });
+
+  it("a refusal is not asked again", async () => {
+    received.length = 0;
+    answer = () => replyWith("", "SAFETY");
+    await assert.rejects(client.askForJson(request), (error: OpenAiError) => error.kind === "refused");
+    assert.equal(received.length, 1);
   });
 });

@@ -76,6 +76,12 @@ export const env = {
   /** Where the Gemini API lives. Only changed by the smoke test, to point at a stand-in. */
   geminiBaseUrl: optional("GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com",
   /**
+   * Which Gemini model, when not the default in services/gemini.ts. Set on
+   * the host, it swaps a model Google has retired or is overloading without a
+   * new release.
+   */
+  geminiModel: optional("GEMINI_MODEL"),
+  /**
    * Key for ChatGPT (OpenAI), which explains mistakes, writes draft questions
    * and, when set, marks written answers in place of Gemini.
    *

@@ -999,10 +999,22 @@ const aiFailed = { code: "ai-error", message: "Something went wrong while the AI
 function aiFailure(error: OpenAiError): { code: string; message: string } {
   if (error.kind !== "http") return aiFailed;
   if (error.status === 429 || /insufficient_quota|RESOURCE_EXHAUSTED|quota/i.test(error.message)) return aiLimit;
-  if (error.status === 401 || error.status === 403 || (error.status === 400 && /API key/i.test(error.message))) {
+  // A refused key, and a model the service does not have (404: retired, or
+  // misspelt in GEMINI_MODEL), are set-up problems, not a passing failure.
+  if (error.status === 401 || error.status === 403 || error.status === 404 || (error.status === 400 && /API key/i.test(error.message))) {
     return aiUnavailable;
   }
   return aiFailed;
+}
+
+/**
+ * What went wrong, in a few words for whoever reads the response in the
+ * browser's network panel ("incomplete", "http 503"): the host's logs are not
+ * always to hand (5 Dec 2026). Only the kind and status, never the service's
+ * own message, which can quote the prompt.
+ */
+function aiReason(error: OpenAiError): string {
+  return `${error.kind}${error.status ? ` ${error.status}` : ""}`;
 }
 
 /**
@@ -1114,7 +1126,7 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
       }
       console.error(`[ai] No explanation (${error.kind}${error.status ? ` ${error.status}` : ""}):`, error.message);
       const failure = aiFailure(error);
-      return response.status(failure === aiLimit ? 429 : 503).json(failure);
+      return response.status(failure === aiLimit ? 429 : 503).json({ ...failure, reason: aiReason(error) });
     }
     next(error);
   }

@@ -1,3 +1,4 @@
+import { parseModelJson } from "./aiJson";
 import { OpenAiError, type JsonReply, type JsonRequest, type OpenAiClient, type OpenAiPart } from "./openai";
 
 /**
@@ -12,6 +13,7 @@ import { OpenAiError, type JsonReply, type JsonRequest, type OpenAiClient, type 
  * is ever sent.
  */
 
+/** The model asked for unless GEMINI_MODEL names another (see env.ts). */
 export const GEMINI_MODEL = "gemini-3.8-flash";
 
 export interface GeminiSettings {
@@ -32,7 +34,15 @@ interface GenerateReply {
 type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string } };
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-const RETRIES = 1;
+/**
+ * Tries after the first for a busy or failing service (429 and 5xx) or a
+ * dropped connection. Gemini answers "model overloaded" (503) often enough at
+ * busy times that one retry was not enough (5 Dec 2026); a timeout is never
+ * retried, because the student has already waited the whole limit.
+ */
+const RETRIES = 3;
+/** The longest a Retry-After header is obeyed for, so one reply cannot hold a request for minutes. */
+const MAX_RETRY_AFTER_MS = 8_000;
 
 /** Finish reasons that mean Gemini would not answer, as against running out of room. */
 const BLOCKED = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"]);
@@ -56,6 +66,7 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
   async function post(body: unknown, timeoutMs: number): Promise<GenerateReply> {
     for (let attempt = 0; ; attempt += 1) {
       let failure: OpenAiError;
+      let waitMs = retryDelayMs * 2 ** attempt;
       try {
         const response = await fetch(url, {
           method: "POST",
@@ -68,17 +79,24 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
         const text = (await response.text()).slice(0, 500);
         failure = new OpenAiError("http", text, response.status);
         if (!(response.status === 429 || response.status >= 500) || attempt >= RETRIES) throw failure;
+        // Gemini sometimes says how long to wait; that is better than a guess.
+        const retryAfter = Number(response.headers.get("retry-after"));
+        if (Number.isFinite(retryAfter) && retryAfter > 0) waitMs = Math.min(retryAfter * 1000, MAX_RETRY_AFTER_MS);
       } catch (error) {
         if (error instanceof OpenAiError) throw error;
         failure = new OpenAiError("unreachable", error instanceof Error ? error.message : String(error));
         const timedOut = error instanceof Error && error.name === "TimeoutError";
         if (timedOut || attempt >= RETRIES) throw failure;
       }
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * 2 ** attempt));
+      console.warn(`[ai] Gemini ${failure.kind}${failure.status ? ` ${failure.status}` : ""}, try ${attempt + 2} of ${RETRIES + 1}.`);
+      // A little randomness, so the requests a busy minute failed together do
+      // not all come back at the same moment.
+      await new Promise((resolve) => setTimeout(resolve, waitMs * (0.75 + Math.random() * 0.5)));
     }
   }
 
-  async function askForJson(request: JsonRequest): Promise<JsonReply> {
+  /** One request and its answer, read; askForJson below may make two. */
+  async function askOnce(request: JsonRequest): Promise<JsonReply> {
     const reply = await post(
       {
         systemInstruction: { parts: [{ text: request.instructions }] },
@@ -92,7 +110,8 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
       request.timeoutMs ?? DEFAULT_TIMEOUT_MS
     );
 
-    const finishReason = reply.candidates?.[0]?.finishReason;
+    const candidate = reply.candidates?.[0];
+    const finishReason = candidate?.finishReason;
     if (reply.promptFeedback?.blockReason || (finishReason && BLOCKED.has(finishReason))) {
       throw new OpenAiError("refused", "The model declined.");
     }
@@ -100,15 +119,16 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
       throw new OpenAiError("incomplete", `The reply ended as ${finishReason}.`);
     }
 
-    const text = (reply.candidates?.[0]?.content?.parts ?? [])
+    const text = (candidate?.content?.parts ?? [])
       .filter((part) => !part.thought && typeof part.text === "string")
       .map((part) => part.text)
       .join("");
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      throw new OpenAiError("unreadable", "The reply was not the JSON asked for.");
+    if (!text.trim()) throw new OpenAiError("incomplete", "The reply had no text.");
+    // Mended where it safely can be: a LaTeX backslash written once instead
+    // of twice used to throw a whole explanation away (see aiJson.ts).
+    const value = parseModelJson(text);
+    if (value === undefined) {
+      throw new OpenAiError("unreadable", `The reply was not the JSON asked for: ${text.slice(0, 200)}`);
     }
     const usage = reply.usageMetadata ?? {};
     return {
@@ -117,6 +137,22 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
       inputTokens: usage.promptTokenCount ?? 0,
       outputTokens: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0)
     };
+  }
+
+  /**
+   * A reply that stopped short or could not be read is asked for once more:
+   * the model writes a fresh one each time, and the second is nearly always
+   * whole. A refusal or an error status is not, since asking again changes
+   * nothing (post has already retried a busy service).
+   */
+  async function askForJson(request: JsonRequest): Promise<JsonReply> {
+    try {
+      return await askOnce(request);
+    } catch (error) {
+      if (!(error instanceof OpenAiError) || (error.kind !== "incomplete" && error.kind !== "unreadable")) throw error;
+      console.warn(`[ai] Gemini reply ${error.kind} (${error.message.slice(0, 120)}), asking once more.`);
+      return askOnce(request);
+    }
   }
 
   return {
