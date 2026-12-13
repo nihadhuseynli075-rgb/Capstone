@@ -2512,6 +2512,13 @@ html[data-theme="dark"] body:has(.dashboard) {
   font-weight: 700;
   line-height: 1.12;
   letter-spacing: -0.03em;
+  /* One long word ("Конфиденциальность" in Russian) is wider than a 320-390 px
+     phone at this size. Hyphenate by the page language where the browser can,
+     and break the word rather than let it run out of the band where it cannot.
+     "anywhere", not "break-word": the text column sizes the heading to its
+     content, and only "anywhere" lets that size count the break. */
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 .page-band-intro {
