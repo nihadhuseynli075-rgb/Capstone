@@ -1,7 +1,8 @@
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { ExplainTurn } from "@grade9/shared";
 import { explainLimits } from "@grade9/shared";
 import { MathText } from "../../components/MathText";
+import { replyParagraphs, type ReplyPiece } from "../../components/replyMath";
 import { useLanguage, type TranslationKey } from "../../lib/i18n";
 import { testErrorText } from "../../lib/testText";
 import { ApiError } from "../../services/apiClient";
@@ -27,14 +28,55 @@ function explainErrorText(cause: unknown, t: (key: TranslationKey) => string): s
   return testErrorText(cause, t, "test.errNotSubmitted");
 }
 
-/** A reply as paragraphs, with the maths in it set out as the question's is. */
+/**
+ * One paragraph of a reply. Formulas the model marked as LaTeX are typeset by
+ * KaTeX as written (components/replyMath.ts); the prose around them, with any
+ * maths in the bank's plain notation (3/4, x²), is set out by MathText as the
+ * question is.
+ */
+function ReplyLine({ pieces, subjectId }: { pieces: ReplyPiece[]; subjectId?: string }) {
+  // A line with no formula is shown exactly as before the formulas were read.
+  if (pieces.every((piece) => piece.kind === "text")) {
+    return <MathText text={pieces.map((piece) => (piece.kind === "text" ? piece.text : "")).join("")} subjectId={subjectId} />;
+  }
+  return (
+    <>
+      {pieces.map((piece, index) => {
+        if (piece.kind === "math") {
+          return (
+            <span
+              key={index}
+              className={piece.display ? "math-display" : "math-inline"}
+              dangerouslySetInnerHTML={{ __html: piece.html }}
+            />
+          );
+        }
+        // Only a space between two formulas: kept, and widened, so "$x = 2$ $y = 3$"
+        // never reads as the one formula x = 2y = 3.
+        const between = pieces[index - 1]?.kind === "math" && pieces[index + 1]?.kind === "math";
+        if (between && piece.text.trim() === "") {
+          return (
+            <span key={index} className="math-gap">
+              {piece.text}
+            </span>
+          );
+        }
+        // No subject here: the one-letter rule is for an option ("x"), not for
+        // a word between two formulas ("$x$ a $y$").
+        return <MathText key={index} text={piece.text} />;
+      })}
+    </>
+  );
+}
+
+/** A reply as paragraphs, with the maths in it typeset. */
 function Reply({ text, subjectId }: { text: string; subjectId?: string }) {
-  const paragraphs = text.split(/\n+/).filter((line) => line.trim().length > 0);
+  const paragraphs = useMemo(() => replyParagraphs(text), [text]);
   return (
     <div className="ask-ai-reply">
-      {paragraphs.map((line, index) => (
+      {paragraphs.map((pieces, index) => (
         <p key={index}>
-          <MathText text={line} subjectId={subjectId} />
+          <ReplyLine pieces={pieces} subjectId={subjectId} />
         </p>
       ))}
     </div>

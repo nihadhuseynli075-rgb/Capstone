@@ -11,7 +11,7 @@
     "typecheck": "npm --workspaces run typecheck",
     "smoke": "node scripts/smoke-test.mjs",
     "smoke:supabase": "node scripts/smoke-supabase.mjs",
-    "test": "npm --workspace apps/api run test"
+    "test": "npm --workspace apps/api run test && npm --workspace apps/web run test"
   },
   "workspaces": [
     "apps/*",

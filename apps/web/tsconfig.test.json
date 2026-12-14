@@ -1,0 +1,10 @@
+{
+  // The unit tests in test/ run in Node (npm test), not in the browser, so
+  // `npm run typecheck` checks them, and the code they import, with Node's
+  // types in place of Vite's.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["test"]
+}

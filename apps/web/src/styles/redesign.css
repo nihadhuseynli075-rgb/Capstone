@@ -2894,6 +2894,10 @@ html[data-theme="dark"] body:has(.dashboard) {
 /* ------------------------------------------------- asking ChatGPT about a mistake */
 .ask-ai {
   display: grid;
+  /* One column as wide as the box, whatever is in it. A formula KaTeX sets
+     on one line is as wide as it is written, and an automatic column grew
+     to fit it, which pushed the page sideways on a phone. */
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 10px;
   margin-top: 12px;
@@ -2913,6 +2917,13 @@ html[data-theme="dark"] body:has(.dashboard) {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm, 8px);
   background: var(--surface-alt);
+  /* A formula in a line can break only after a sign such as = or +, so a
+     long root or fraction can be wider than a 320px phone allows. The reply then scrolls
+     sideways inside this box rather than moving the page. The box, not each
+     paragraph: a stacked fraction reaches a few pixels above and below its
+     line, and the box's padding leaves it room, so nothing is cut off and no
+     scroll bar appears for it. */
+  overflow-x: auto;
 }
 
 .ask-ai-reply p,
@@ -2923,6 +2934,33 @@ html[data-theme="dark"] body:has(.dashboard) {
 
 .ask-ai-reply p:last-child {
   margin-bottom: 0;
+}
+
+/* A formula the AI wrote in $$...$$ or \[...\] (AskAi.tsx), centred on a line
+   of its own as a printed equation is, at the size of the reply's other maths.
+   One wider than a phone scrolls inside its own box, so the page never moves
+   sideways. */
+.ask-ai-reply .math-display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.ask-ai-reply .math-display .katex-display {
+  margin: 0.4em 0;
+}
+
+.ask-ai-reply .math-display .katex {
+  font-size: 1.12em;
+  color: inherit;
+}
+
+/* Two formulas with only a space between them ("$x = 2$ $y = 3$"): a word
+   space is narrower than the space KaTeX puts round "=", so it is widened and
+   the two never read as one. */
+.ask-ai-reply .math-gap {
+  margin-inline: 0.3em;
 }
 
 .ask-ai-note {

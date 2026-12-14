@@ -333,8 +333,8 @@ npm run typecheck
 npm run build
 ```
 
-Marking and spreadsheet import have unit tests of their own, which need nothing
-running:
+Marking, spreadsheet import and the maths in AI explanations have unit tests of
+their own, which need nothing running (the API's, then the web app's):
 
 ```bash
 npm test
