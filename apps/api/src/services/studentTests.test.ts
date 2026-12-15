@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { BankQuestion, OwnQuestion, StudentTestDraft } from "@grade9/shared";
-import { buildPaper, canSeeTest, checkDraft, isUploadedPicture, OWN_QUESTION_TOPIC } from "./studentTests";
+import { studentTestLimits } from "@grade9/shared";
+import { buildPaper, canSeeTest, checkDraft, isUploadedPicture, OWN_QUESTION_TOPIC, studentTestSchema } from "./studentTests";
 
 const BUCKET = "https://project.supabase.co/storage/v1/object/public/question-images/";
 
@@ -204,5 +205,44 @@ describe("buildPaper", () => {
       undefined
     );
     assert.equal(paper.exam.length, 0);
+  });
+});
+
+describe("studentTestSchema", () => {
+  // GHSA-mrhx-c7xc-m3w5: before zod 4.6.6 a list over its cap still had every
+  // item checked, one issue each. The route only answers with the first, but
+  // all of them were made in memory first, so the cap is now the only issue.
+  test("a test with more questions than allowed gives one issue, not one per question", () => {
+    const parsed = studentTestSchema.safeParse({ ...draft(), items: Array.from({ length: 1000 }, () => ({})) });
+
+    assert.equal(parsed.success, false);
+    assert.deepEqual(
+      parsed.error?.issues.map((issue) => issue.message),
+      [`A test can have at most ${studentTestLimits.maxQuestions} questions.`]
+    );
+  });
+
+  test("a question with more options than allowed gives one issue, not one per option", () => {
+    const parsed = studentTestSchema.safeParse({
+      ...draft(),
+      items: [own({ options: Array.from({ length: 1000 }, () => "") })]
+    });
+
+    assert.equal(parsed.success, false);
+    assert.deepEqual(
+      parsed.error?.issues.map((issue) => issue.message),
+      [`A question can have at most ${studentTestLimits.maxOptions} options.`]
+    );
+  });
+
+  test("a bank pick's id is any id a Postgres uuid column holds, not only an RFC 9562 one", () => {
+    // z.guid(), as zod 3's .uuid() took them. zod 4's .uuid() also wants the
+    // version and variant bits, and would refuse this id.
+    const parsed = studentTestSchema.safeParse({
+      ...draft(),
+      items: [{ kind: "bank", questionId: "11111111-1111-1111-1111-111111111111" }]
+    });
+
+    assert.equal(parsed.success, true);
   });
 });

@@ -210,7 +210,7 @@ profileRouter.get("/", async (_request, response, next) => {
 });
 
 const nameField = z
-  .string({ invalid_type_error: "That name is not valid." })
+  .string({ error: (issue) => (issue.input === undefined ? undefined : "That name is not valid.") })
   // Runs of spaces, tabs or line breaks become one space, so a name pasted
   // in from elsewhere cannot bring its layout onto the leaderboard, and
   // characters that draw nothing are taken out (see cleanName). What is left
@@ -224,8 +224,12 @@ const nameField = z
       .pipe(
         z
           .string()
-          .min(profileLimits.nameMin, "That name is too short.")
-          .max(profileLimits.nameMax, "That name is too long.")
+          // Measured in UTF-16 units, as the form measures it (nameProblem in
+          // the web app's authValidation.ts). zod 4's min and max count
+          // code points instead, so a name of one character outside the BMP,
+          // such as "𠮷", passed the form and was then refused here.
+          .refine((name) => name.length >= profileLimits.nameMin, "That name is too short.")
+          .refine((name) => name.length <= profileLimits.nameMax, "That name is too long.")
       )
   );
 
@@ -237,7 +241,7 @@ const nameField = z
 const updateSchema = z
   .object({
     fullName: nameField.optional(),
-    username: z.string({ invalid_type_error: "That username is not valid." }).optional()
+    username: z.string({ error: (issue) => (issue.input === undefined ? undefined : "That username is not valid.") }).optional()
   })
   .refine((value) => value.fullName !== undefined || value.username !== undefined, {
     message: "Send a name or a username to change."

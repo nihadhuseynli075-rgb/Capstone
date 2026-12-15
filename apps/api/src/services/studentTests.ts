@@ -73,7 +73,7 @@ const ownQuestionSchema = z.object({
 
 const bankPickSchema = z.object({
   kind: z.literal("bank"),
-  questionId: z.string().uuid("That bank question is not one the bank has.")
+  questionId: z.guid("That bank question is not one the bank has.")
 });
 
 export const studentTestSchema = z.object({

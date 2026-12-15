@@ -73,6 +73,15 @@ function pictureLinkMessage(problem: PictureLinkProblem, link: string): string {
 }
 
 /**
+ * The most options a question, or one language's version of it, may have.
+ * The form has five slots, the import five columns and the AI writes five, so
+ * no real question comes near it. A list without a cap has every item checked,
+ * one issue each: 5 MB of empty options ran the API out of memory on zod 4
+ * (15 Dec 2026). With the cap, zod stops at it.
+ */
+const MAX_OPTIONS = 20;
+
+/**
  * One language's version of a question. Whether it fits the question it sits on
  * (same number of options, a subject that follows the site language) depends on
  * the rest of the question, so that is checked below with the question in hand.
@@ -82,7 +91,10 @@ function pictureLinkMessage(problem: PictureLinkProblem, link: string): string {
 const translationSchema = z
   .object({
     prompt: z.string().trim().min(1, "A translation needs the question text"),
-    options: z.array(z.string().trim().min(1, "A translated option cannot be empty")).optional(),
+    options: z
+      .array(z.string().trim().min(1, "A translated option cannot be empty"))
+      .max(MAX_OPTIONS, `A translation can have at most ${MAX_OPTIONS} options`)
+      .optional(),
     explanation: z.string().optional(),
     correctAnswer: z.string().trim().min(1).optional()
   })
@@ -98,7 +110,7 @@ const questionSchema = z
     // typo, put a new subject in front of students that no filter in the admin
     // dashboard could then find.
     subjectId: z
-      .string({ required_error: unknownSubject, invalid_type_error: unknownSubject })
+      .string({ error: unknownSubject })
       .refine((id) => subjectIds.includes(id), { message: unknownSubject }),
     // Trimmed like the answer below, and as the form and the import trim
     // them. Untrimmed, a topic of spaces became a blank topic chip in the
@@ -113,7 +125,10 @@ const questionSchema = z
     difficulty: z.enum(["easy", "medium", "hard"]),
     type: z.enum(questionTypes as [QuestionDraft["type"], ...QuestionDraft["type"][]]),
     prompt: z.string().trim().min(1, "Question text is required"),
-    options: z.array(z.string().trim().min(1, "An option cannot be empty")).default([]),
+    options: z
+      .array(z.string().trim().min(1, "An option cannot be empty"))
+      .max(MAX_OPTIONS, `A question can have at most ${MAX_OPTIONS} options`)
+      .default([]),
     // For an open-ended question this is the marking guide the AI marker
     // works from.
     correctAnswer: z.string().trim().min(1, "A correct answer (or, for a written question, a marking guide) is required"),
@@ -152,10 +167,10 @@ const questionSchema = z
     source: z.string().nullable().default(null),
     // Keyed by site language. Defaults to none so a form or sheet that knows
     // nothing about translations still works.
-    translations: z.record(z.enum(siteLanguages), translationSchema).default({}),
+    translations: z.partialRecord(z.enum(siteLanguages), translationSchema).default({}),
     // The reading passage the question is about (0017). Whether it exists is
     // checked by the route, which can read the bank.
-    passageId: z.string().uuid("That passage is not one in the bank.").nullable().default(null),
+    passageId: z.guid("That passage is not one in the bank.").nullable().default(null),
     passageOrder: z.number().int().min(1).max(1000).nullable().default(null)
   })
   .superRefine((value, context) => {
@@ -418,7 +433,7 @@ adminRouter.post("/questions", requireAdmin, async (request, response, next) => 
 
 const aiQuestionSchema = z.object({
   subjectId: z
-    .string({ required_error: unknownSubject, invalid_type_error: unknownSubject })
+    .string({ error: unknownSubject })
     .refine((id) => subjectIds.includes(id), { message: unknownSubject }),
   topicId: z
     .string()
@@ -538,7 +553,7 @@ adminRouter.delete("/questions/:id", requireAdmin, async (request, response, nex
 
 const passageSchema = z.object({
   subjectId: z
-    .string({ required_error: unknownSubject, invalid_type_error: unknownSubject })
+    .string({ error: unknownSubject })
     .refine((id) => subjectIds.includes(id), { message: unknownSubject }),
   title: z
     .string()
