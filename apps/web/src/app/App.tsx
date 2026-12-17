@@ -752,12 +752,9 @@ function Shell() {
                 {contactAddress}
               </a>
             )}
-            {/* The way in for Nihad and other admins, after the legal links and
-                set small and faint so students pass over it. The page itself
-                is still behind the admin password. */}
-            <a href="#/admin" className="footer-admin-link">
-              {t("nav.admin")}
-            </a>
+            {/* No link to #/admin here: admins open that address themselves,
+                and every admin API call needs the admin password's session
+                (requireAdmin in the API), so a visitor gains nothing from it. */}
           </div>
         </footer>
       )}

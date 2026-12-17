@@ -19,8 +19,9 @@ const subjectShortcuts: Array<{ id: SubjectId; glyph: string; label: Translation
 /**
  * Used on the signed-in home (cards) and on the landing page, where the
  * subjects are stops on one trail (`variant="trail"`, styled in landing.css):
- * a ridge line joins the glyph markers, and a subject with nothing in it yet
- * is a dashed stop with "Coming soon".
+ * a ridge line joins the glyph markers. A subject the bank has confirmed is
+ * empty is left out rather than shown as "Coming soon", so no placeholder
+ * reaches a visitor; it appears once it has questions.
  */
 export function SubjectShortcuts({
   className = "",
@@ -49,6 +50,11 @@ export function SubjectShortcuts({
     };
   }, []);
 
+  // Unknown until the catalog answers. A subject is only left out once the bank
+  // has confirmed there is nothing in it, so a slow or failed request never
+  // hides a shortcut that would have worked.
+  const shown = subjectShortcuts.filter((subject) => counts?.[subject.id] !== 0);
+
   return (
     <section className={`subject-shortcuts ${className}`} aria-labelledby={titleId}>
       <h2 id={titleId} className="subject-shortcuts-title">
@@ -56,25 +62,18 @@ export function SubjectShortcuts({
       </h2>
 
       <div className={`subject-grid ${variant === "trail" ? "subject-trail" : ""}`}>
-        {subjectShortcuts.map((subject, index) => {
-          // Unknown until the catalog answers. A subject is only switched off
-          // once the bank has confirmed there is nothing in it, so a slow or
-          // failed request never blocks a shortcut that would have worked.
+        {shown.map((subject, index) => {
           const count = counts?.[subject.id];
-          const empty = count === 0;
           const sector = sectorNote(t, subject.id);
 
           if (variant === "trail") {
-            const next = subjectShortcuts[index + 1];
-            // The way on to a stop still to come is dashed, like the stop.
-            const nextEmpty = next ? counts?.[next.id] === 0 : false;
+            const next = shown[index + 1];
 
             return (
               <button
                 key={subject.id}
                 type="button"
-                className={`subject-stop ${empty ? "is-soon" : ""}`}
-                disabled={empty}
+                className="subject-stop"
                 onClick={() => navigate(`/build?subject=${subject.id}`)}
               >
                 <span className="subject-glyph" aria-hidden="true">
@@ -84,10 +83,10 @@ export function SubjectShortcuts({
                     down between the rows on a narrow one. */}
                 {next && (
                   <>
-                    <svg className={`trail-seg is-across ${nextEmpty ? "is-dashed" : ""}`} viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                    <svg className="trail-seg is-across" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
                       <path d="M0,30 L50,6 L100,30" vectorEffect="non-scaling-stroke" />
                     </svg>
-                    <svg className={`trail-seg is-down ${nextEmpty ? "is-dashed" : ""}`} viewBox="0 0 40 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                    <svg className="trail-seg is-down" viewBox="0 0 40 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
                       <path d="M20,0 L30,50 L20,100" vectorEffect="non-scaling-stroke" />
                     </svg>
                   </>
@@ -96,7 +95,7 @@ export function SubjectShortcuts({
                   <span className="subject-name">{t(subject.label)}</span>
                   <span className="subject-meta">
                     {count !== undefined && (
-                      <span className="subject-count">{empty ? t("main.soon") : count}</span>
+                      <span className="subject-count">{count}</span>
                     )}
                     {sector && <span className="subject-sector">{sector}</span>}
                   </span>
@@ -110,7 +109,6 @@ export function SubjectShortcuts({
               key={subject.id}
               type="button"
               className="subject-card"
-              disabled={empty}
               onClick={() => navigate(`/build?subject=${subject.id}`)}
             >
               <span className="subject-glyph" aria-hidden="true">
@@ -121,7 +119,7 @@ export function SubjectShortcuts({
                   other sector's language paper for their own. */}
               {sector && <span className="subject-sector">{sector}</span>}
               {count !== undefined && (
-                <span className="subject-count">{empty ? t("main.soon") : count}</span>
+                <span className="subject-count">{count}</span>
               )}
             </button>
           );

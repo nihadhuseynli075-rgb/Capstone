@@ -2635,17 +2635,6 @@ html[data-theme="dark"] body:has(.dashboard) {
    opacity, which left 2.26:1 against the page in the light theme and 3.24:1 in
    the dark one (BUG-054, 26 Nov 2026), so it is not faded: the muted colour is
    the page's own and reads at 4.5:1 or better in both. */
-.app-footer .footer-links .footer-admin-link {
-  font-size: 0.8em;
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.app-footer .footer-links .footer-admin-link:hover,
-.app-footer .footer-links .footer-admin-link:focus-visible {
-  text-decoration: underline;
-}
-
 /* ------------------------------------------------- reporting a question
    Under each reviewed question on the results page (18 Nov 2026): a quiet
    link that opens a small form, so it is there without competing with the

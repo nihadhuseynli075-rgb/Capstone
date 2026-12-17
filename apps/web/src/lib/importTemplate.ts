@@ -322,7 +322,7 @@ export function templateAiInstruction(subjectId: TemplateSubjectId): string {
       ? "- Put each answer option in its own column, Option A to Option E, without the letter in front (\"7\", not \"A) 7\")."
       : "- Put all the options in the one Answer Options cell, one per line, each starting with its letter: A) ... B) ... C) ... D) ... E) ...";
   return [
-    `Convert my question sheet (attached) into the ExamPeak import template for ${SUBJECT_NAMES[subjectId]} (also attached), which follows ${layout.origin}.`,
+    `Convert my question sheet (attached) into the Exampeak import template for ${SUBJECT_NAMES[subjectId]} (also attached), which follows ${layout.origin}.`,
     "",
     "Output one CSV file, UTF-8, with exactly this header row and the columns in this order:",
     layout.columns.map((column) => csvCell(column.header)).join(","),

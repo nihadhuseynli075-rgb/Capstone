@@ -72,7 +72,7 @@ const en = {
   "subject.math": "Mathematics",
   "subject.english": "English",
   "subject.russian": "Russian",
-  "subject.azerbaijani": "Azerbaijani Language",
+  "subject.azerbaijani": "Azerbaijani",
   // A full mock's own ids (see fullMockId in the shared package).
   "subject.mock-az": "Full mock (Azerbaijani sector)",
   "subject.mock-ru": "Full mock (Russian sector)",
@@ -106,6 +106,8 @@ const en = {
   "landing.trackProgress": "Track Progress",
   "landing.stepBuild": "Build a test from past-paper questions",
   "landing.stepSit": "Sit it start to finish",
+  "landing.stepSitBody":
+    "Answer every question in one sitting, as in the real exam. Your score and explanations appear only at the end.",
   "landing.stepReview": "See every mistake, with the right answer",
   "landing.trackProgressBody":
     "Review your scores, test history and mistakes to understand where you can improve.",
@@ -914,6 +916,8 @@ const ru: Dictionary = {
   "landing.trackProgress": "Ваш прогресс",
   "landing.stepBuild": "Составьте тест из заданий прошлых лет",
   "landing.stepSit": "Пройдите его целиком",
+  "landing.stepSitBody":
+    "Ответьте на все вопросы за один подход, как на настоящем экзамене. Результат и объяснения появятся только в конце.",
   "landing.stepReview": "Разберите каждую ошибку с правильным ответом",
   "landing.trackProgressBody":
     "Смотрите свои баллы, историю тестов и ошибки, чтобы понять, над чем ещё стоит поработать.",
@@ -1678,6 +1682,8 @@ const az: Dictionary = {
   "landing.trackProgress": "İnkişafınız",
   "landing.stepBuild": "Keçmiş illərin suallarından test qurun",
   "landing.stepSit": "Əvvəldən sona qədər həll edin",
+  "landing.stepSitBody":
+    "Bütün suallara real imtahanda olduğu kimi bir oturuşda cavab verin. Nəticə və izahlar yalnız sonda görünür.",
   "landing.stepReview": "Hər səhvi düzgün cavabı ilə görün",
   "landing.trackProgressBody":
     "Nəyi yaxşılaşdıra biləcəyinizi görmək üçün ballarınıza, test tarixçənizə və səhvlərinizə baxın.",

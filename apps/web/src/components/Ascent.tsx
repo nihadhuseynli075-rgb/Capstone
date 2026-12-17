@@ -45,8 +45,6 @@ interface PathProps {
   variant: "path";
   /** The three stages of a test, already translated: build, sit, review. */
   steps: [PathStep, PathStep, PathStep];
-  /** A stage still to come (Daily Quizzes): a dashed stop after the three, with its badge. */
-  soon?: { title: string; badge: string };
 }
 
 interface BandProps {
@@ -192,7 +190,7 @@ export function Ascent(props: AscentProps) {
   const gradientId = `ascent-${useId().replace(/:/g, "")}`;
 
   if (props.variant === "path") {
-    return <AscentPath steps={props.steps} soon={props.soon} gradientId={gradientId} />;
+    return <AscentPath steps={props.steps} gradientId={gradientId} />;
   }
 
   if (props.variant === "band") {
@@ -321,11 +319,9 @@ function keepHyphenated(text: string): string {
 
 function AscentPath({
   steps,
-  soon,
   gradientId
 }: {
   steps: [PathStep, PathStep, PathStep];
-  soon?: { title: string; badge: string };
   gradientId: string;
 }) {
   const spots = climbSpots;
@@ -369,18 +365,6 @@ function AscentPath({
               </span>
             </li>
           ))}
-
-          {/* Not built yet: a dashed stop with no number, so it never reads
-              as a stage a student can already take. */}
-          {soon && (
-            <li className="is-soon">
-              <span className="ascent-step-number is-soon" aria-hidden="true" />
-              <span className="ascent-step-text is-soon">
-                <span className="ascent-step-title">{soon.title}</span>
-                <span className="soon-pill">{soon.badge}</span>
-              </span>
-            </li>
-          )}
         </ol>
       </figcaption>
     </figure>

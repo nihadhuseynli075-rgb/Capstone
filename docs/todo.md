@@ -60,6 +60,9 @@ Next session: **Wednesday 25 November, 4:00pm Nihad's time (Baku)**.
   import, where the admin fixes it or takes the test off the published list.
 - **A friend's page** shows their name, username, photo and the tests they made.
 - **The admin link stays in the footer**, beside Privacy and Terms, but quiet.
+  Changed 17 Dec 2026 (bug hunt): the footer no longer links to `#/admin`, as
+  every visitor saw it. Admins open `exampeak.onrender.com/#/admin` directly
+  (bookmark it); the page and its API still need the admin password.
 - Not now: test "battles" between friends, tying tests to the leaderboard,
   and student questions in mock exams (ideas from the call, not agreed).
 

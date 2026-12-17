@@ -23,7 +23,11 @@ export function LandingPage() {
   return (
     <div className="landing-page">
       <header className="landing-header">
-        <Wordmark size={34} />
+        {/* The same home link as the app header's, named outright because on a
+            phone only the mark shows. */}
+        <a href="#/" className="brand-link" aria-label="Exampeak">
+          <Wordmark size={34} />
+        </a>
 
         <div className="landing-actions">
           {/* The first screen a visitor sees, so the language and the theme
@@ -80,15 +84,14 @@ export function LandingPage() {
               are the camps on the way to the summit. */}
           <div className="landing-right">
             {/* What the feature cards used to say now sits under the step it
-                describes; Daily Quizzes is the dashed stop still to come. */}
+                describes. */}
             <Ascent
               variant="path"
               steps={[
                 { title: t("landing.stepBuild"), note: t("landing.mockTestsBody") },
-                { title: t("landing.stepSit") },
+                { title: t("landing.stepSit"), note: t("landing.stepSitBody") },
                 { title: t("landing.stepReview"), note: t("landing.trackProgressBody") }
               ]}
-              soon={{ title: t("landing.dailyQuizzes"), badge: t("main.soon") }}
             />
           </div>
         </section>
