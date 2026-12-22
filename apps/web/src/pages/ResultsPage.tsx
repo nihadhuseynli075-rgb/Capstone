@@ -494,7 +494,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               {review.explanation.trim().length > 0 && (
                 <p className="review-explanation">
                   <strong>{t("results.why")} </strong>
-                  <MathText text={review.explanation} />
+                  <MathText text={review.explanation} subjectId={review.subjectId} />
                 </p>
               )}
 

@@ -3,6 +3,9 @@ import { describe, it } from "node:test";
 import { parseModelJson, restoreLatex } from "./aiJson";
 
 describe("parseModelJson", () => {
+  /** What a reply reads as when the model's JSON holds it written like this. */
+  const reply = (written: string) => (parseModelJson(`{"reply": "${written}"}`) as { reply: string }).reply;
+
   it("reads proper JSON as it is, newlines and escaped LaTeX included", () => {
     const text = JSON.stringify({ reply: "Step 1:\nevery term \\frac{1}{2}\n\ne = 2", n: [1, 2] });
     assert.deepEqual(parseModelJson(text), { reply: "Step 1:\nevery term \\frac{1}{2}\n\ne = 2", n: [1, 2] });
@@ -50,6 +53,62 @@ describe("parseModelJson", () => {
     assert.deepEqual(parseModelJson(beside), {
       reply: String.raw`$\begin{cases} x = 1 \end{cases}$ $\therefore$ $5\textrm{ cm}$`
     });
+  });
+
+  it("keeps the rows of an environment written with single backslashes apart", () => {
+    // R1222-Nihad-81: the "\\" between two rows lost a backslash, and the page
+    // drew "x + y = 5 x - y = 1" on one line.
+    for (const text of [
+      String.raw`Solve: $$\begin{cases} x + y = 5 \\ x - y = 1 \end{cases}$$ Add them: $2x = 6$.`,
+      String.raw`$$\begin{aligned} 2x + 6 &= 14 \\ 2x &= 8 \\ x &= \frac{8}{2} \end{aligned}$$`,
+      String.raw`$$\begin{cases}x+y=5\\xy=6\\\sqrt{x}=1\end{cases}$$`,
+      String.raw`$$\begin{aligned} \angle ABC &= 90 \\BAC &= 30 \\\end{aligned}$$`,
+      String.raw`$$\begin{aligned} a &= \begin{cases} 1 \\ 2 \end{cases} \\ b &= 3 \end{aligned}$$`
+    ]) {
+      assert.equal(reply(text), text);
+    }
+    const rows = String.raw`$$\begin{cases} x = \frac{1}{2} \\ y = 2 \end{cases}$$`;
+    assert.equal(reply(String.raw`$$\begin{cases} x = \frac{1}{2} \\\\ y = 2 \end{cases}$$`), rows, "breaks doubled already");
+    assert.equal(reply(String.raw`$$\begin{cases} x = \\frac{1}{2} \\ y = 2 \\end{cases}$$`), rows, "other commands doubled");
+    const tight = String.raw`$$\begin{cases}x+y=5\\xy=6\\\sqrt{x}=1\end{cases}$$`;
+    assert.equal(reply(String.raw`$$\begin{cases}x+y=5\\xy=6\\\\sqrt{x}=1\\end{cases}$$`), tight, "a doubled command straight after a break");
+  });
+
+  it("leaves alone what is right beside a \\begin written once", () => {
+    // JSON takes "\b" but refuses "\l", "\p" and "\e", so a model may write
+    // \begin with one backslash and the rest with two. "\\le" is a command
+    // there: read as a row break, it drew "x + y" and "le5" on two rows.
+    assert.equal(
+      reply(String.raw`$$\begin{cases} x + y \\le 5 \\\\ x - y \\ge 1 \\end{cases}$$`),
+      String.raw`$$\begin{cases} x + y \le 5 \\ x - y \ge 1 \end{cases}$$`
+    );
+    assert.equal(
+      reply(String.raw`$$\begin{aligned} S &= \\pi r^2 \\\\ &= 9\\pi \\end{aligned}$$`),
+      String.raw`$$\begin{aligned} S &= \pi r^2 \\ &= 9\pi \end{aligned}$$`
+    );
+    for (const text of [
+      String.raw`$$\begin{cases} x + y \le 5 \\ x - y \ge 1 \end{cases}$$`,
+      String.raw`$$\begin{aligned} 20\% &= 0{,}2 \\ S &= 5\,\text{cm} \cdot 4\,\text{cm} \\ A &= \{1; 2\} \end{aligned}$$`,
+      String.raw`$$\begin{aligned} x &\le 5 \end{aligned}$$`,
+      // Between two systems, "\\[" and "\\(" open a formula and start no row.
+      String.raw`\[\begin{cases} x > 0 \\ y \in A \end{cases}\] so \(x \le 3\) and \[\begin{cases} a = 1 \\ b = 2 \end{cases}\]`
+    ]) {
+      const twice = text.replace(/\\/g, "\\\\");
+      const beginOnce = twice.replace(/\\\\begin/g, "\\begin");
+      const endOnce = beginOnce.replace(/\\\\end/g, "\\end");
+      const breaksOnce = beginOnce.replace(/\\{4}/g, "\\\\");
+      for (const written of [text, twice, beginOnce, endOnce, breaksOnce]) assert.equal(reply(written), text, written);
+    }
+    // With two backslashes before \begin the reply is right, and "\\ " in it is a space.
+    assert.equal(
+      reply(String.raw`$$\\begin{aligned} S &= 5\\ \\text{cm} \\end{aligned}$$`),
+      String.raw`$$\begin{aligned} S &= 5\ \text{cm} \end{aligned}$$`
+    );
+  });
+
+  it("reads an environment written right as it is", () => {
+    const text = String.raw`$$\begin{cases} x\ y = 5 \\ x\,y = 1 \end{cases}$$ and C:\\dir`;
+    assert.deepEqual(parseModelJson(JSON.stringify({ reply: text })), { reply: text });
   });
 
   it("mends a command that a Greek letter touches", () => {

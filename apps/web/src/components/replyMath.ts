@@ -559,3 +559,25 @@ export function replyParagraphs(text: string): ReplyPiece[][] {
   }
   return paragraphs.filter((pieces) => pieces.some((piece) => piece.kind === "math" || piece.text.trim().length > 0));
 }
+
+/** Stands for a formula while the marks round it are read. No text uses this character. */
+const FORMULA = "\uE000";
+/** `**bold**`, and never a power ("2**3 = 8"): no letter, digit, bracket or formula before it, no letter or digit after it. */
+const BOLD = /(^|[^\p{L}\p{N}*)\]\uE000])\*\*([^\s*](?:.*?[^\s*])??)\*\*(?![\p{L}\p{N}*])/gu;
+
+/**
+ * A paragraph without the Markdown a model writes although it is asked not to:
+ * bold marks, the # of a heading and the ``` lines round code. MathText reads
+ * each * as a times sign, so "**4**" was shown as "· · 4 · ·" (R1222-Nihad-01).
+ * Done after the formulas are found, so it cannot change which they are.
+ */
+export function withoutMarkdown(pieces: ReplyPiece[]): ReplyPiece[] {
+  const formulas = pieces.filter((piece) => piece.kind === "math");
+  return pieces
+    .map((piece) => (piece.kind === "math" ? FORMULA : piece.text.split(FORMULA).join("")))
+    .join("")
+    .replace(/^\s*(#{1,6}\s+|```\w*\s*$)/, "")
+    .replace(BOLD, "$1$2")
+    .split(/(\uE000)/)
+    .flatMap((part): ReplyPiece[] => (part === FORMULA ? formulas.splice(0, 1) : part ? [{ kind: "text", text: part }] : []));
+}

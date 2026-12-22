@@ -120,8 +120,73 @@ function matchingBracket(text: string, start: number): number {
 
 const isLetter = (char: string | undefined) => !!char && /\p{L}/u.test(char);
 
+/** The answer to a matching question: "1-b, 2-c, 3-a" or "1-c,e; 2-a,b,d". "1-a, 2-a" is maths. */
+const matchingAnswer =
+  /1-([a-h])(?:,\s?[a-h])*(?:[\s,;]+(?:\p{L}+\s+)?(?:2-(?!\1)|[3-9]-)[a-h](?:,\s?[a-h])*)+(?![\p{L}\p{N}(])/iuy;
+/**
+ * Short words that a hyphen joins to a number, and that look like variables
+ * beside it: Azerbaijani endings ("50-nin", "20%-i", "5-ci"), and a few English
+ * words and units ("5-th", "3-day", "10-km").
+ */
+const joinedWords = new Set(
+  ("i in un nin nun ni nu ini unu ya na una da nda dan la yla ci cu nci ncu dir dur di du si su li lu lik luq lar " +
+    "mi mu siz suz th st nd rd day way mm cm km kg ml min").split(" ")
+);
+
+/**
+ * Text in Azerbaijani: a letter only it has here, the verb "vur" (multiply), or
+ * one of those endings after a number or a formula ("20%-i", "$x$-i").
+ */
+export function isAzerbaijani(text: string): boolean {
+  return /[əğışöüçƏĞİŞÖÜÇ]|(^|\P{L})[Vv]ur|[0-9%$)\]]-(i|n?[iu]n|n[iu]|d[iu]r|n?c[iu])(?!\p{L})/u.test(text);
+}
+
+/** Whether a text has a word in it ("10-a vurun"), not only variables and functions ("b = 10-a"). */
+export function hasWord(text: string): boolean {
+  return (text.match(/\p{L}\p{Ll}{2,}/gu) ?? []).some((word) => !functions.has(word));
+}
+
+/** Where a text stands, when that tells whether a hyphen in it is a minus. */
+type Place = { languageTest?: boolean; afterFormula?: boolean; azerbaijani?: boolean };
+
+/**
+ * The hyphen at `at` with the word it joins to the number, sign or bracket
+ * before it, or "" when it is a minus. "50-nin 20%-i neçədir?" asks for 20% of
+ * 50, and was set as 50 minus nin (R1222-Nihad-02).
+ *
+ * One letter is more often a variable. -a and -u are endings only in
+ * Azerbaijani text, after a number that takes them, and where the maths does
+ * not go on: "1-dən 10-a qədər", but "10-a = 3".
+ */
+function joinedByHyphen(text: string, at: number, { languageTest, afterFormula, azerbaijani }: Place): string {
+  const before = text.slice(0, at);
+  const rest = text.slice(at);
+  // A language test has no sums: "1-b", "1 - b" and "A-1" are pairs. Only a
+  // number that stands by itself can have a minus ("-5 °C").
+  if (languageTest) {
+    const negative = /^-\d/.test(rest) && !/[\p{L}\p{N}]$/u.test(before);
+    return negative ? "" : (/^-\s*[\p{L}\p{N}]*/u.exec(rest)?.[0] ?? "");
+  }
+  const [joined, word] = /^-(\p{L}+)/u.exec(rest) ?? ["", ""];
+  if (!word) return "";
+  const after = rest.slice(joined.length);
+  if (before ? !/[\p{N}\p{Sc}\p{Pe}%°|!"”»]$/u.test(before) : !afterFormula) return "";
+  if (/\p{Script=Greek}/u.test(word)) return "";
+  // Plainly a word: "1-dən", "3-ü", "2-му", "3-digit".
+  if (!/^([A-Za-z]{1,3}|[А-Яа-я])$/.test(word)) return joined;
+  if (/^[\p{N}([]/u.test(after)) return "";
+  if (joinedWords.has(word)) return joined;
+  if (/^\s*[-−+=·⋅*×÷/<>≤≥≠±≈]/.test(after)) return "";
+  if (/[А-Яа-я]/.test(word) || (!before && /^[au]$/.test(word))) return joined;
+  // Read aloud: 0, 9, 10, 30, 40, 60, 90 and a million take -a, and with it -ar
+  // ("10-ar alma", ten apples each), -ca and -sa, which 6 takes too; 9, 10, 30
+  // and a million take -u. "9-A" is a class.
+  const fits = /(((^|\D)0|9|[13469]0|000[\s.]?000)-(a|ar|ca|sa)|6-[cs]a|(9|[13]0|000[\s.]?000)-u|\d-[A-H])$/.test(before + joined);
+  return fits && (word.length > 1 || azerbaijani || isAzerbaijani(text)) ? joined : "";
+}
+
 /** Step 1 and 2: the text split into atoms, with fractions joined. */
-function parse(text: string): Atom[] {
+function parse(text: string, place: Place = {}): Atom[] {
   const atoms: Atom[] = [];
   const pushText = (piece: string) => {
     const last = atoms[atoms.length - 1];
@@ -135,12 +200,13 @@ function parse(text: string): Atom[] {
     if (char && closing[char]) {
       const end = matchingBracket(text, index);
       if (end === -1) return null;
+      const inside = text.slice(index + 1, end);
       return {
         atom: {
           kind: "group",
           open: char,
           close: text[end],
-          inner: parse(text.slice(index + 1, end)),
+          inner: parse(inside, { languageTest: place.languageTest, azerbaijani: place.azerbaijani && hasWord(inside) }),
           text: text.slice(index, end + 1)
         },
         end: end + 1
@@ -168,7 +234,7 @@ function parse(text: string): Atom[] {
     }
     if (roots.includes(char)) {
       const operand = readOperand(index + 1);
-      if (operand) {
+      if (operand && !losesText(operand.atom)) {
         atoms.push({ kind: "root", sign: char, body: operand.atom, text: text.slice(index, operand.end) });
         index = operand.end;
         continue;
@@ -177,6 +243,13 @@ function parse(text: string): Atom[] {
     if (char === "/") {
       atoms.push({ kind: "slash", text: char });
       index += 1;
+      continue;
+    }
+    matchingAnswer.lastIndex = index;
+    const asTyped = matchingAnswer.exec(text)?.[0] || (char === "-" && joinedByHyphen(text, index, place));
+    if (asTyped) {
+      pushText(asTyped);
+      index += asTyped.length;
       continue;
     }
     // A hyphen between two letters joins a word ("well-known"); anywhere
@@ -217,9 +290,17 @@ function parse(text: string): Atom[] {
 const hasDigit = (text: string) => /[0-9]/.test(text);
 const hasSuperscript = (text: string) => [...text].some((char) => superscripts.includes(char));
 
+/**
+ * Whether a bracket holds a word or a sign that toLatex has no way to write. A
+ * fraction or a root would leave it out, so it stays as it is typed.
+ */
+function losesText(atom: Atom): boolean {
+  return atom.kind === "text" || atom.kind === "slash" || (atom.kind === "group" && atom.inner.some(losesText));
+}
+
 /** A token that can stand on either side of a fraction's line. */
 function isOperand(atom: Atom | undefined): boolean {
-  if (!atom) return false;
+  if (!atom || losesText(atom)) return false;
   if (atom.kind === "group" || atom.kind === "root") return true;
   return (
     atom.kind === "token" &&
@@ -537,9 +618,21 @@ function renderPieces(atoms: Atom[], realMaths: boolean): ReactNode[] {
 /**
  * Text that may hold maths: a question, a statement, an option, an answer or
  * an explanation. Prose comes back in the page's font; each run of maths is
- * typeset, with MathML alongside for screen readers.
+ * typeset, with MathML alongside for screen readers. `afterFormula` is for text
+ * that goes on straight after a formula ("$x$-in" in an AI reply), and
+ * `azerbaijani` for a piece of a longer text that is in Azerbaijani.
  */
-export function MathText({ text, subjectId }: { text: string; subjectId?: string }) {
+export function MathText({
+  text,
+  subjectId,
+  afterFormula,
+  azerbaijani
+}: {
+  text: string;
+  subjectId?: string;
+  afterFormula?: boolean;
+  azerbaijani?: boolean;
+}) {
   const content = useMemo(() => {
     // An option that is one variable ("x") is maths in a maths question, and
     // set like the options beside it; anywhere else a lone letter is a word
@@ -548,13 +641,14 @@ export function MathText({ text, subjectId }: { text: string; subjectId?: string
       return <Formula atoms={[{ kind: "token", text: text.trim() }]} />;
     }
     if (!mayHaveMaths(text)) return text;
-    const atoms = parse(text);
+    const languageTest = subjectId !== undefined && subjectId !== "math";
+    const atoms = parse(text, { languageTest, afterFormula, azerbaijani: azerbaijani || isAzerbaijani(text) });
     const pieces = splitRuns(atoms);
     // An option or answer that is nothing but a number is set like the
     // maths options beside it.
     const alone = pieces.length === 1 && pieces[0].math && pieces[0].atoms.some(endsNumber);
     return renderPieces(atoms, alone || pieces.some((piece) => piece.math && isRealMaths(piece.atoms)));
-  }, [text, subjectId]);
+  }, [text, subjectId, afterFormula, azerbaijani]);
 
   return <>{content}</>;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { replyParagraphs, splitReply, type ReplyPiece } from "../src/components/replyMath";
+import { replyParagraphs, splitReply, withoutMarkdown, type ReplyPiece } from "../src/components/replyMath";
 import { PROBE_ROWS } from "./probeRows";
 
 /**
@@ -425,6 +425,45 @@ describe("paragraphs", () => {
     assert.equal(paragraphs.length, 3);
     assert.deepEqual(paragraphs[1].map((piece) => piece.kind), ["math"]);
     assert.deepEqual(paragraphs[2], [{ kind: "text", text: "where D = b² − 4ac." }]);
+  });
+});
+
+describe("Markdown marks (R1222-Nihad-01)", () => {
+  const cleaned = (text: string) => replyParagraphs(text).map((pieces) => rebuilt(withoutMarkdown(pieces)));
+
+  test("bold marks go, round words, maths and formulas", () => {
+    for (const [text, plain] of [
+      ["So **x = 4**.", "So x = 4."],
+      ["**Step 1:** Take 6. The answer is **4**, not 2.", "Step 1: Take 6. The answer is 4, not 2."],
+      ["Cavab: **10**-dur.", "Cavab: 10-dur."],
+      ["**So $x = 4$ and $y = 1$.**", "So $x = 4$ and $y = 1$."],
+      ["It costs **$5** and **$6**.", "It costs $5 and $6."],
+      ["**2**3 = 8**", "2**3 = 8"]
+    ]) {
+      assert.deepEqual(cleaned(text), [plain]);
+    }
+    const [pieces] = replyParagraphs("**$x = 4$**").map(withoutMarkdown);
+    assert.deepEqual(pieces.map((piece) => piece.kind), ["math"]);
+  });
+
+  test("a heading's # and the lines round code go", () => {
+    assert.deepEqual(cleaned("### **Step 1**\n```\n2x = 8\n```\nDone"), ["Step 1", "", "2x = 8", "", "Done"]);
+  });
+
+  test("a power, a times sign and marks that are no pair stay as written", () => {
+    for (const text of [
+      "2**3 = 8",
+      "5 * 4 = 20",
+      "x**2 + y**2 = 25",
+      "(a+b)**2 - (a-b)**2",
+      "$x$**2 + $y$**2",
+      "3 ** 2 ** 1",
+      "**\\(x = 2\\)**3",
+      "**Note: 4",
+      "#1 is right"
+    ]) {
+      assert.deepEqual(cleaned(text), [text]);
+    }
   });
 });
 

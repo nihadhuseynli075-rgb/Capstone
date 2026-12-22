@@ -118,6 +118,37 @@ function escapeStrayBackslashes(text: string): string {
   return out;
 }
 
+/**
+ * What makes "\\" a command written with two backslashes, and no row break: a
+ * name of three letters or more ("\\frac", but not the angle in "\\BAC"), a
+ * short name the page draws ("\\le", "\\pi"), or a sign that starts no row
+ * ("\\,", "\\%").
+ */
+const DOUBLED_COMMAND = String.raw`[A-Za-z]{2}[a-z]|(?:${
+  "le ge ne lt gt ll gg in ni to pi Pi xi Xi mu nu ln lg tg sh ch th pm mp bm".replaceAll(" ", "|")
+})(?![A-Za-z])|[,;:!%{}$#_)\]]`;
+const ROW_BREAK = new RegExp(String.raw`\\\\(?!${DOUBLED_COMMAND})`, "g");
+
+/**
+ * Doubles the row breaks of an environment whose \begin has one backslash. A
+ * model that writes \begin so often writes "\\" between two rows, which JSON
+ * reads as one backslash, and the rows ran together on one line
+ * (R1222-Nihad-81).
+ *
+ * The rest of such a reply can still be right. JSON takes "\b" but refuses
+ * "\l", "\p" and "\e", so a model may write \begin with one backslash and
+ * "\\le" and "\\end" with two. Those are commands and stay as they are. An
+ * environment with a break of four backslashes has its breaks right already
+ * and is left alone, unless a name follows the four: that is a break of two
+ * and a command of two ("\\\\sqrt"). Only what stands between \begin and its
+ * \end is read, since outside them "\\[" and "\\(" open a formula.
+ */
+function keepRowBreaks(text: string): string {
+  return text.replace(/(?<!\\)\\begin\{([^"{}]*)\}[^"]*?\\end\{\1\}/g, (rows) =>
+    /\\{4}(?![A-Za-z]{3}[a-z])/.test(rows) ? rows : rows.replace(ROW_BREAK, String.raw`\\\\`)
+  );
+}
+
 /** The text between the first "{" and the last "}", for a reply wrapped in a fence or a sentence. */
 function outermostObject(text: string): string | null {
   const start = text.indexOf("{");
@@ -127,7 +158,7 @@ function outermostObject(text: string): string | null {
 
 /**
  * Parses a model's JSON reply, mending what can safely be mended: a code
- * fence or words around the object, and single backslashes before LaTeX.
+ * fence or words around the object, and LaTeX with single backslashes.
  * Returns undefined when it is not JSON even then.
  */
 export function parseModelJson(text: string): unknown {
@@ -136,7 +167,8 @@ export function parseModelJson(text: string): unknown {
   if (inner && inner !== candidates[0]) candidates.push(inner);
 
   for (const candidate of candidates) {
-    for (const attempt of [candidate, escapeStrayBackslashes(candidate)]) {
+    const kept = keepRowBreaks(candidate);
+    for (const attempt of [kept, escapeStrayBackslashes(kept)]) {
       try {
         return restoreAll(JSON.parse(attempt));
       } catch {

@@ -1,8 +1,8 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { ExplainTurn } from "@grade9/shared";
 import { explainLimits } from "@grade9/shared";
-import { MathText } from "../../components/MathText";
-import { replyParagraphs, type ReplyPiece } from "../../components/replyMath";
+import { hasWord, isAzerbaijani, MathText } from "../../components/MathText";
+import { replyParagraphs, withoutMarkdown, type ReplyPiece } from "../../components/replyMath";
 import { useLanguage, type TranslationKey } from "../../lib/i18n";
 import { testErrorText } from "../../lib/testText";
 import { ApiError } from "../../services/apiClient";
@@ -33,11 +33,17 @@ function explainErrorText(cause: unknown, t: (key: TranslationKey) => string): s
  * KaTeX as written (components/replyMath.ts); the prose around them, with any
  * maths in the bank's plain notation (3/4, x²), is set out by MathText as the
  * question is.
+ *
+ * `inAzerbaijani` is about the whole reply, since one line, or the words between
+ * two formulas, may have no letter that shows it. "10-a" is then "to 10" in a
+ * line with words ("Onu 10-a vurun"), and still 10 minus a in "b = 10-a".
  */
-function ReplyLine({ pieces, subjectId }: { pieces: ReplyPiece[]; subjectId?: string }) {
+function ReplyLine({ pieces, subjectId, inAzerbaijani }: { pieces: ReplyPiece[]; subjectId?: string; inAzerbaijani: boolean }) {
+  const words = pieces.map((piece) => (piece.kind === "text" ? piece.text : "")).join("");
+  const azerbaijani = inAzerbaijani && hasWord(words);
   // A line with no formula is shown exactly as before the formulas were read.
   if (pieces.every((piece) => piece.kind === "text")) {
-    return <MathText text={pieces.map((piece) => (piece.kind === "text" ? piece.text : "")).join("")} subjectId={subjectId} />;
+    return <MathText text={words} subjectId={subjectId} azerbaijani={azerbaijani} />;
   }
   return (
     <>
@@ -63,7 +69,8 @@ function ReplyLine({ pieces, subjectId }: { pieces: ReplyPiece[]; subjectId?: st
         }
         // No subject here: the one-letter rule is for an option ("x"), not for
         // a word between two formulas ("$x$ a $y$").
-        return <MathText key={index} text={piece.text} />;
+        const afterFormula = pieces[index - 1]?.kind === "math";
+        return <MathText key={index} text={piece.text} afterFormula={afterFormula} azerbaijani={azerbaijani} />;
       })}
     </>
   );
@@ -71,17 +78,24 @@ function ReplyLine({ pieces, subjectId }: { pieces: ReplyPiece[]; subjectId?: st
 
 /** A reply as paragraphs, with the maths in it typeset. */
 function Reply({ text, subjectId }: { text: string; subjectId?: string }) {
-  const paragraphs = useMemo(() => replyParagraphs(text), [text]);
+  const paragraphs = useMemo(
+    () => replyParagraphs(text).map(withoutMarkdown).filter((pieces) => pieces.length > 0),
+    [text]
+  );
+  const inAzerbaijani = isAzerbaijani(text);
   return (
     <div className="ask-ai-reply">
       {paragraphs.map((pieces, index) => (
         <p key={index}>
-          <ReplyLine pieces={pieces} subjectId={subjectId} />
+          <ReplyLine pieces={pieces} subjectId={subjectId} inAzerbaijani={inAzerbaijani} />
         </p>
       ))}
     </div>
   );
 }
+
+/** The drawing of a reply by itself, for the tests: it needs no request. */
+export { Reply as AskAiReply };
 
 /**
  * "Explain with AI" under a mistake (session of 25 Nov 2026): the AI (Gemini or ChatGPT) says
