@@ -137,4 +137,25 @@ describe("a fraction or a root", () => {
       assert.match(renderToStaticMarkup(createElement(MathText, { text })), /class="mfrac"/, text);
     }
   });
+
+  test("stays as typed when so many stand inside each other that a page could crash", () => {
+    const nests: [open: string, close: string, most: number][] = [
+      ["√(", ")", 5],
+      ["1/(", ")", 5],
+      ["(", ")/2", 5],
+      ["√(1/(", "))", 2],
+      ["(", ")", 50]
+    ];
+    for (const [open, close, most] of nests) {
+      const nest = (levels: number) => `${open.repeat(levels)}x-1${close.repeat(levels)}`;
+      assert.match(renderToStaticMarkup(createElement(MathText, { text: nest(most) })), /class="katex"/, nest(most));
+      for (const levels of [most + 1, 300]) staysAsTyped(nest(levels));
+    }
+  });
+
+  test("is read once when it holds a word, however many roots stand round it", () => {
+    const started = performance.now();
+    staysAsTyped(`${"√(".repeat(24)}a-b${")".repeat(24)}`);
+    assert.ok(performance.now() - started < 5000, "every root doubled the reading, and 25 of them hung the page");
+  });
 });

@@ -36,7 +36,8 @@ import { useMemo, type ReactNode } from "react";
  *    typeset only in text that has such maths elsewhere, so "Question 5" and
  *    "in 2026" stay as they are, while the 3 in "If −5 and 3 are roots" matches
  *    the −5 beside it. A text that is nothing but a number (an option "4.5")
- *    is typeset too, so a list of options is set in one font.
+ *    is typeset too, so a list of options is set in one font. Maths nested too
+ *    deep to draw safely stays as it is typed.
  *
  * Only characters this file chose are ever handed to KaTeX: tokens are
  * letters, digits and superscripts, and every operator is mapped from a fixed
@@ -234,8 +235,15 @@ function parse(text: string, place: Place = {}): Atom[] {
     }
     if (roots.includes(char)) {
       const operand = readOperand(index + 1);
-      if (operand && !losesText(operand.atom)) {
-        atoms.push({ kind: "root", sign: char, body: operand.atom, text: text.slice(index, operand.end) });
+      if (operand) {
+        if (losesText(operand.atom)) {
+          // The brackets are kept as read. Reading them again would double the
+          // work with every root around a word, and 25 of them hung the page.
+          pushText(char);
+          atoms.push(operand.atom);
+        } else {
+          atoms.push({ kind: "root", sign: char, body: operand.atom, text: text.slice(index, operand.end) });
+        }
         index = operand.end;
         continue;
       }
@@ -544,6 +552,22 @@ function tokenLatex(text: string, upright: boolean): string {
   return body;
 }
 
+/**
+ * Whether maths is nested too deep to draw. A page can die from it: Chrome on a
+ * PC from about 70 roots or fraction lines inside each other, the headless
+ * browser for tests from eight. No question comes near that, but a student can
+ * type one into a test. `lines` and `brackets` say how many may still follow.
+ */
+function nestsTooDeep(atoms: Atom[], lines = 5, brackets = 50): boolean {
+  if (lines < 0 || brackets < 0) return true;
+  return atoms.some((atom) => {
+    if (atom.kind === "group") return nestsTooDeep(atom.inner, lines, brackets - 1);
+    if (atom.kind === "root") return nestsTooDeep([atom.body], lines - 1, brackets);
+    if (atom.kind === "frac") return nestsTooDeep([atom.top, atom.bottom], lines - 1, brackets);
+    return false;
+  });
+}
+
 /** A run of maths atoms as LaTeX. `depth` counts fractions around it, so only the outermost are full size. */
 function toLatex(atoms: Atom[], depth = 0): string {
   return atoms
@@ -597,7 +621,7 @@ function renderPieces(atoms: Atom[], realMaths: boolean): ReactNode[] {
   return splitRuns(atoms).map((piece, index) => {
     if (piece.math) {
       const typeset = isRealMaths(piece.atoms) || (realMaths && piece.atoms.some(endsNumber));
-      if (typeset) return <Formula key={index} atoms={piece.atoms} />;
+      if (typeset && !nestsTooDeep(piece.atoms)) return <Formula key={index} atoms={piece.atoms} />;
       return piece.atoms.map((atom) => atom.text).join("");
     }
     const atom = piece.atom;

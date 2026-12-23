@@ -2629,6 +2629,15 @@ html[data-theme="dark"] body:has(.dashboard) {
   max-width: 100%;
 }
 
+/* A heading balances its lines and a paragraph keeps its last line from being
+   one word. Nothing wraps inside a root or a fraction, but Chrome tried to do
+   the same in each of them, and with many inside each other the page never
+   finished. */
+.math-inline,
+.math-display {
+  text-wrap-style: auto;
+}
+
 /* The admin link in the footer: there for those who look for it, quiet for
    everyone else. Smaller than Privacy and Terms beside it, in the muted
    colour, and underlined on hover or keyboard focus. It was also faded to 55%

@@ -64,8 +64,10 @@ whole top, bottom or root are dropped from the picture, so wrap anything longer
 than one term: `(x+1)/(x−1)`, not `x+1/x−1`. Prose is left in the page's font:
 a slash between words (`is/are`), a date (`12/04/2026`), an ending after a
 number (`50-nin`, `5-ci`), a matching answer (`1-b, 2-c, 3-a`) and a number on
-its own in a sentence without other maths ("Question 5") stay as typed. The same
-goes for options, explanations and tests students make; the test maker shows a
+its own in a sentence without other maths ("Question 5") stay as typed. So does
+maths with more than five roots or fraction lines, or more than fifty brackets,
+inside each other, so that a very deep one cannot crash the page. The same goes
+for options, explanations and tests students make; the test maker shows a
 preview as you type.
 
 **Dates** may be `05.04.2026`, `2026-04-05` or `12 April 2026`. In Excel, format
