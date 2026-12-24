@@ -100,7 +100,9 @@ describe("isAnswerCorrect", () => {
     const russian = question({ type: "short-answer", options: [], correctAnswer: "Ёлка" });
     assert.equal(isAnswerCorrect(russian, "ёлка"), true);
     assert.equal(isAnswerCorrect(russian, "ЁЛКА"), true);
-    assert.equal(isAnswerCorrect(russian, "елка"), false);
+    // Russian is printed with е for ё as often as not (A03, 23 Dec 2026).
+    assert.equal(isAnswerCorrect(russian, "елка"), true);
+    assert.equal(isAnswerCorrect(russian, "ёлки"), false);
 
     const units = question({ type: "short-answer", options: [], correctAnswer: "26 см" });
     assert.equal(isAnswerCorrect(units, "26 СМ"), true);
@@ -112,6 +114,11 @@ describe("isAnswerCorrect", () => {
     assert.equal(isAnswerCorrect(angle, "115 °"), true);
     assert.equal(isAnswerCorrect(angle, "115 градусов"), true);
     assert.equal(isAnswerCorrect(angle, "116"), false);
+
+    // The question's own text says which unit, or which word, fits.
+    const seconds = question({ type: "short-answer", options: [], correctAnswer: "252", prompt: "Give the answer in seconds." });
+    assert.equal(isAnswerCorrect(seconds, "252 seconds"), true);
+    assert.equal(isAnswerCorrect(seconds, "252 minutes"), false);
 
     // Keys are now written bare, and a student may still add the unit.
     const bare = question({ type: "short-answer", options: [], correctAnswer: "16" });

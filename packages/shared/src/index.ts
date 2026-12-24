@@ -828,6 +828,13 @@ export interface TestResult {
   topicBreakdown: TopicPerformance[];
   reviews: QuestionReview[];
   comparison: AttemptComparison;
+  /** The reading texts the questions were about. Absent from an API that predates it. */
+  passages?: ReviewPassage[];
+}
+
+/** A reading text beside a result, with the positions of the questions about it. */
+export interface ReviewPassage extends ExamPassage {
+  positions: number[];
 }
 
 /** A row on the history page. */
@@ -1125,6 +1132,78 @@ export function normalizeAnswer(value: string, casing: "plain" | "az" = "plain")
 }
 
 /**
+ * A short answer as it is compared: signs that mean the same written one way
+ * (a printed minus and a hyphen, a curly apostrophe and a straight one, "½"
+ * and "1/2", "²" and "^2"), with single spaces and nothing invisible in it.
+ *
+ * A ready-made fraction after a digit gets a space, so "2¾" is "2 3/4".
+ */
+function plainSigns(value: string): string {
+  return value
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/[‐‑‒–—−]/g, "-")
+    .replace(/[’‘ʼʻ`´]/g, "'")
+    .replace(/[“”„«»]/g, '"')
+    .replace(/⁄/g, "/")
+    .replace(/(\d?)([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/g, (_whole, digit: string, sign: string) =>
+      digit ? `${digit} ${readyFractions[sign]}` : readyFractions[sign]
+    )
+    .replace(/²/g, "^2")
+    .replace(/³/g, "^3")
+    .replace(/\s+/g, " ")
+    .trim()
+    // "1 000" is 1000. Not "2 100/3", which is a whole number and a fraction.
+    .replace(/(^|[^\d.,])([1-9]\d{0,2}(?: \d{3})+)(?![\d]| ?\/)/g, (_whole, before: string, digits: string) =>
+      before + digits.replace(/ /g, "")
+    );
+}
+
+const readyFractions: Record<string, string> = {
+  "½": "1/2",
+  "⅓": "1/3",
+  "⅔": "2/3",
+  "¼": "1/4",
+  "¾": "3/4",
+  "⅕": "1/5",
+  "⅖": "2/5",
+  "⅗": "3/5",
+  "⅘": "4/5",
+  "⅙": "1/6",
+  "⅚": "5/6",
+  "⅛": "1/8",
+  "⅜": "3/8",
+  "⅝": "5/8",
+  "⅞": "7/8"
+};
+
+/** Cyrillic letters that look exactly like a Latin one, as a Russian keyboard types x and y. */
+const latinTwins: Record<string, string> = { а: "a", е: "e", о: "o", р: "p", с: "c", у: "y", х: "x" };
+
+/**
+ * A short answer with everything taken out that cannot be seen on the results
+ * page or does not change what it says: the spaces round a sign ("x > 3" and
+ * "x>3"), ё for е, a lone Russian х for x.
+ *
+ * Two spaces are kept, because they do say something: after a comma between
+ * two digits ("1, 5" is two numbers and "1,5" is one), and round a hyphen
+ * between words, which a spelling question can be about.
+ */
+function tidyAnswer(value: string, casing: "plain" | "az"): string {
+  return normalizeAnswer(plainSigns(value), casing)
+    .replace(/ё/g, "е")
+    .replace(/<=/g, "≤")
+    .replace(/>=/g, "≥")
+    .replace(/(^|[^\p{L}])([аеорсух])(?!\p{L})/gu, (_whole, before: string, letter: string) => before + latinTwins[letter])
+    .replace(/ ?([+*/=<>≤≥;:(){}[\]^·×|]) ?/g, "$1")
+    .replace(/ ?- ?/g, (sign, at: number, whole: string) =>
+      /\p{L}{2}$/u.test(whole.slice(0, at)) && /^\p{L}{2}/u.test(whole.slice(at + sign.length)) ? sign : "-"
+    )
+    .replace(/ ?, ?/g, (comma, at: number, whole: string) =>
+      comma !== "," && /\d$/.test(whole.slice(0, at)) && /^\d/.test(whole.slice(at + comma.length)) ? ", " : ","
+    );
+}
+
+/**
  * Whether a short answer is the right one. Marking is lenient about case and
  * spacing, and a number may be written in any equal form, with or without its
  * unit.
@@ -1138,15 +1217,21 @@ export function normalizeAnswer(value: string, casing: "plain" | "az" = "plain")
  * as the capital of "i" as well, as it always has, since nothing here says
  * which language an answer is in: "ALTI" is right against "alti" too.
  *
+ * A tidied copy is compared as well (see tidyAnswer): "x>3" for "x > 3" was
+ * marked wrong under two answers that looked the same (hunt of 23 Dec 2026).
+ *
  * When the text differs, a numeric answer is compared by value (see
  * numbersMatch): Nihad's testers typed "115" for "115°" and "2/10" for "1/5"
- * and were marked wrong (session of 11 Nov 2026).
+ * and were marked wrong (session of 11 Nov 2026). `question` is the question's
+ * text, which decides whether a word after the number is the one asked for.
  */
-export function answersMatch(answer: string, correctAnswer: string): boolean {
+export function answersMatch(answer: string, correctAnswer: string, question?: string): boolean {
   return (
     normalizeAnswer(answer) === normalizeAnswer(correctAnswer) ||
     normalizeAnswer(answer, "az") === normalizeAnswer(correctAnswer, "az") ||
-    numbersMatch(answer, correctAnswer)
+    tidyAnswer(answer, "plain") === tidyAnswer(correctAnswer, "plain") ||
+    tidyAnswer(answer, "az") === tidyAnswer(correctAnswer, "az") ||
+    numbersMatch(answer, correctAnswer, question)
   );
 }
 
@@ -1157,18 +1242,15 @@ interface Rational {
 }
 
 /**
- * The units a Grade 9 paper uses, as English, Russian and Azerbaijani write
+ * The units a Grade 9 paper uses, as English, Russian and Azerbaijani shorten
  * them, each mapped to one spelling so "26 cm", "26 см" and "26 sm" are the
- * same answer. Only these count as a unit: a letter after a number is
- * otherwise part of the answer, so "5x" is never taken for "5".
+ * same answer. Only these and the words in unitWords count as a unit: a letter
+ * after a number is otherwise part of the answer, so "5x" is never taken for
+ * "5".
  */
 const unitAliases: Record<string, string> = {
   "°": "°",
   deg: "°",
-  "градус": "°",
-  "градуса": "°",
-  "градусов": "°",
-  "dərəcə": "°",
   "%": "%",
   "‰": "‰",
   mm: "mm",
@@ -1209,12 +1291,136 @@ const unitAliases: Record<string, string> = {
 };
 
 /**
- * A number with an optional unit after it: "115°", "16 cm", "−1,5", "3/2",
- * "1 3/5", "2.5 м²". Anything else (an expression, a word answer, "2√3") is
- * not read as a number and is only compared as text.
+ * An Azerbaijani unit with the endings it takes in a question or an answer:
+ * "saniyələrlə", "santimetrdir", "metrə", "dəqiqəyə", "faizini". The vowel of
+ * an ending goes with the last one of the word.
  */
-const numericAnswer =
-  /^([+\-−–]?)(?:(\d+)\s+)?(\d+(?:[.,]\d+)?)(?:\s*\/\s*(\d+(?:[.,]\d+)?))?\s*(°|%|‰|₼|\p{L}{1,8})?([²³])?\.?$/u;
+function az(word: string): string {
+  const last = [...word].reverse().find((letter) => "aıoueəiöü".includes(letter)) ?? "a";
+  const a = "aıou".includes(last) ? "a" : "ə";
+  const i = "aı".includes(last) ? "ı" : "ou".includes(last) ? "u" : "öü".includes(last) ? "ü" : "i";
+  const owned = `[ns]?${i}(?:n(?:${i}n?|${a}|d${a}|l${a})?)?(?:d${i}r)?`;
+  return `${word}(?:l[əa]r)?(?:l[əa]|d[əa]|d[ıiuü]r|y?${a}|${owned})?`;
+}
+
+/** The same units written out, and a few that only have a word. */
+const unitWords: Array<[unit: string, words: RegExp]> = [
+  ["°", new RegExp(`^(?:degrees?|градус(?:а|ов|ы|ах)?|${az("dərəcə")})$`)],
+  ["%", new RegExp(`^(?:percent|процент(?:а|ов|ы|ах)?|${az("faiz")})$`)],
+  ["mm", new RegExp(`^(?:millimet(?:er|re)s?|миллиметр(?:а|ов|ы|ах)?|${az("millimetr")})$`)],
+  ["cm", new RegExp(`^(?:centimet(?:er|re)s?|сантиметр(?:а|ов|ы|ах)?|${az("santimetr")})$`)],
+  ["dm", new RegExp(`^(?:decimet(?:er|re)s?|дециметр(?:а|ов|ы|ах)?|${az("desimetr")})$`)],
+  ["m", new RegExp(`^(?:met(?:er|re)s?|метр(?:а|ов|ы|ах)?|${az("metr")})$`)],
+  ["km", new RegExp(`^(?:kilomet(?:er|re)s?|километр(?:а|ов|ы|ах)?|${az("kilometr")})$`)],
+  ["g", new RegExp(`^(?:gram(?:me)?s?|грамм(?:а|ов|ы|ах)?|${az("qram")})$`)],
+  ["kg", new RegExp(`^(?:kilogram(?:me)?s?|килограмм(?:а|ов|ы|ах)?|${az("kiloqram")})$`)],
+  ["t", new RegExp(`^(?:tonnes?|tons?|тонн(?:а|ы|у|ах)?|${az("ton")})$`)],
+  ["l", new RegExp(`^(?:lit(?:er|re)s?|литр(?:а|ов|ы|ах)?|${az("litr")})$`)],
+  ["ml", new RegExp(`^(?:millilit(?:er|re)s?|миллилитр(?:а|ов|ы|ах)?|${az("millilitr")})$`)],
+  ["s", new RegExp(`^(?:seconds?|secs|секунд(?:а|ы|у|ах)?|${az("saniyə")})$`)],
+  ["min", new RegExp(`^(?:minutes?|mins|минут(?:а|ы|у|ах)?|${az("dəqiqə")})$`)],
+  ["h", new RegExp(`^(?:hours?|hrs?|час(?:а|ов|ы|ах)?|${az("saat")})$`)],
+  ["day", new RegExp(`^(?:days?|день|дня|дней|дни|днях|сутки|суток|сутках|${az("gün")})$`)],
+  ["week", new RegExp(`^(?:weeks?|недел(?:я|и|ю|ь|ях)|${az("həftə")})$`)],
+  ["month", new RegExp(`^(?:months?|месяц(?:а|ев|ы|ах)?|${az("ay")})$`)],
+  ["year", new RegExp(`^(?:years?|год(?:а|ы|ах)?|лет|(?!ilə$)${az("il")})$`)],
+  ["manat", new RegExp(`^(?:manats|манат(?:а|ов|ы|ах)?|${az("manat")})$`)],
+  ["qəpik", new RegExp(`^(?:gepiks?|qapiks?|гяпик(?:а|ов|и|ах)?|${az("qəpik")}|${az("qəpiy")})$`)],
+  ["dollar", new RegExp(`^(?:\\$|dollars|доллар(?:а|ов|ы|ах)?|${az("dollar")})$`)],
+  ["euro", new RegExp(`^(?:€|euros?|евро|${az("avro")})$`)],
+  ["ruble", new RegExp(`^(?:₽|rou?bles?|руб|рубл(?:ь|я|ей|и|ях)|${az("rubl")})$`)]
+];
+
+/** What each unit measures: "minutes" can be the wrong unit for an answer in seconds, "km" cannot. */
+const unitKinds: Record<string, string> = {
+  "°": "angle",
+  "%": "share",
+  "‰": "share",
+  mm: "length",
+  cm: "length",
+  dm: "length",
+  m: "length",
+  km: "length",
+  g: "mass",
+  kg: "mass",
+  t: "mass",
+  l: "volume",
+  ml: "volume",
+  s: "time",
+  min: "time",
+  h: "time",
+  day: "time",
+  week: "time",
+  month: "time",
+  year: "time",
+  manat: "money",
+  "qəpik": "money",
+  dollar: "money",
+  euro: "money",
+  ruble: "money"
+};
+
+/** A unit as read: "km/h" has a `per`, "cm^2" a `power`. `spelled` is one no short form was used for. */
+interface Unit {
+  name: string;
+  power: string;
+  per: string;
+  spelled: boolean;
+}
+
+/** Lowercase, with the loose dot of a lowercased "İ" taken off (see normalizeAnswer), and "per cent" as the one word it also is. */
+const lower = (text: string) =>
+  text.toLowerCase().replace(/i\u0307/g, "i").replace(/(?<!\p{L})per cent(?!\p{L})/gu, "percent");
+
+/** One word or sign as a unit: "cm", "сек", "seconds". */
+function unitNamed(word: string): { name: string; spelled: boolean } | null {
+  if (Object.prototype.hasOwnProperty.call(unitAliases, word)) return { name: unitAliases[word], spelled: false };
+  const spelled = unitWords.find(([, words]) => words.test(word));
+  return spelled ? { name: spelled[0], spelled: true } : null;
+}
+
+const squareWord = "square|sq\\.?|квадратн\\p{L}+|кв\\.?|kvadrat|kv\\.?";
+const cubicWord = "cubic|cu\\.?|кубическ\\p{L}+|кубо(?=метр)|куб\\.?|kub\\.?";
+/** "квадратных метров", and without the space "кв.см", "kvadratsantimetr", "кубометров". */
+const poweredUnit = new RegExp(
+  `^(?:(${squareWord})|(${cubicWord}))(?: |(?<=\\.)|(?<=^(?:kvadrat|kub|kv|кв|кубо?|sq)))(.+)$`,
+  "u"
+);
+/** "santimetr kvadrat", "метров квадратных": the same the other way round. */
+const powerBehind = /^(\p{L}+?)(?: ?(kvadrat|kub)| (квадратн\p{L}+|кубическ\p{L}+))$/u;
+/** "km/h", "km per hour", "км в час". Only a singular time follows the Russian "в": "в часах" is "in hours". */
+const rateUnit = /^(\p{L}+)(?: ?\/ ?| per | в (?=час$|минуту$|секунду$))(\p{L}+)$/u;
+
+/** The start of a rate in a question: a distance, a mass or a volume. */
+const rateOver = "\\p{L}*(?:met(?:er|re)s?|метр(?:а|ов|ы|ах)?|metr)|km|cm|m|км|см|sm|м|l|л|kg|кг|kq|g|г|q";
+
+/** What stands after a number, read as a unit, or null when it is not one. */
+function readUnit(text: string): Unit | null {
+  const rate = rateUnit.exec(text.replace(/^(?:kmh|kph|kmph)$/, "km/h"));
+  if (rate) {
+    const over = unitNamed(rate[1]);
+    const under = unitNamed(rate[2]);
+    if (!over || !under || unitKinds[under.name] !== "time") return null;
+    return { name: over.name, power: "", per: under.name, spelled: true };
+  }
+
+  const words = poweredUnit.exec(text.replace(powerBehind, "$2$3 $1"));
+  const [, word, sign = ""] = /^(\p{L}+|[°%‰₼$€₽])(\^?[23])?$/u.exec(words ? words[3] : text) ?? [];
+  if (word === undefined || (words && sign)) return null;
+  const unit = unitNamed(word);
+  if (!unit) return null;
+  // "cm2" without a "^" is only read for a length: it is how a phone types cm².
+  if (sign && !sign.startsWith("^") && unitKinds[unit.name] !== "length") return null;
+  if (words && unitKinds[unit.name] !== "length") return null;
+  const power = words ? (words[1] ? "^2" : "^3") : sign && `^${sign.slice(-1)}`;
+  return { name: unit.name, power, per: "", spelled: unit.spelled || words !== null };
+}
+
+/**
+ * A number with something after it: "115°", "16 cm", "−1,5", "3/2", "1 3/5",
+ * "2.5 м²", "60 km/h". What follows is read by readUnit.
+ */
+const numericAnswer = /^([+-]?) ?(?:(\d+) )?(\d+(?:[.,]\d+)?)(?: ?\/ ?(\d+(?:[.,]\d+)?))? ?(.*?)\.?$/u;
 
 /** "1.25" or "1,25" (the comma is the decimal mark in Azerbaijani and Russian) as an exact fraction. */
 function decimalToRational(text: string): Rational {
@@ -1225,11 +1431,32 @@ function decimalToRational(text: string): Rational {
   };
 }
 
-/** A short answer read as a number and its unit, or null when it is not one. */
-export function parseNumericAnswer(value: string): { value: Rational; unit: string } | null {
-  const match = numericAnswer.exec(value.trim().replace(/\s+/g, " "));
+interface NumericAnswer {
+  value: Rational;
+  /** The "y" of "y = 13", or "". */
+  letter: string;
+  unit: Unit | null;
+  /** What stands after the number and is no unit ("7 students", "6 red balls"), or "". */
+  word: string;
+}
+
+/**
+ * A short answer read as a number, or null when it is not one: an expression,
+ * a word answer and "2√3" are only compared as text.
+ */
+function readNumber(value: string): NumericAnswer | null {
+  let text = lower(plainSigns(value));
+  const named = /^(\p{L}) ?= ?(.+)$/u.exec(text);
+  if (named) text = named[2];
+  // ".5" is "0.5".
+  text = text.replace(/(?<!\d ?|[.,])([.,])(?=\d)/g, "0$1");
+  // "$32" is "32 $".
+  text = text.replace(/^([$€₽₼]) ?(\d[^$€₽₼]*)$/u, "$2 $1");
+  text = text.replace(/(\d years?) old$/, "$1");
+
+  const match = numericAnswer.exec(text);
   if (!match) return null;
-  const [, sign, wholePart, top, bottom, rawUnit = "", power = ""] = match;
+  const [, sign, wholePart, top, bottom, after = ""] = match;
 
   // A mixed number ("1 3/5") needs a fraction after the whole part; "1 3" is
   // two numbers, not one.
@@ -1250,17 +1477,326 @@ export function parseNumericAnswer(value: string): { value: Rational; unit: stri
       denominator: number.denominator
     };
   }
-  if (sign === "-" || sign === "−" || sign === "–") number = { ...number, numerator: -number.numerator };
+  if (sign === "-") number = { ...number, numerator: -number.numerator };
 
   // A square or cube needs a unit to belong to ("4²" is an expression).
-  if (power && !rawUnit) return null;
-  let unit = "";
-  if (rawUnit) {
-    const known = unitAliases[rawUnit.toLocaleLowerCase()];
-    if (!known) return null;
-    unit = known + power;
+  const unit = after ? readUnit(after) : null;
+  if (after && !unit && !/^\p{L}{3,}(?: \p{L}{3,}){0,2}$/u.test(after)) return null;
+  return {
+    value: number,
+    letter: named ? (latinTwins[named[1]] ?? named[1]) : "",
+    unit,
+    word: after && !unit ? after : ""
+  };
+}
+
+/** A unit in one spelling: "cm^2", "km/h". */
+const unitText = (unit: Unit) => `${unit.name}${unit.power}${unit.per && `/${unit.per}`}`;
+
+/** A short answer read as a number and its unit, or null when it is not one. */
+export function parseNumericAnswer(value: string): { value: Rational; unit: string } | null {
+  const read = readNumber(value);
+  if (!read || read.word || read.letter) return null;
+  return { value: read.value, unit: read.unit ? unitText(read.unit) : "" };
+}
+
+/** Words that come between "how many" and the thing counted. */
+const countFillers = new Set(["of", "the", "more", "different", "всего", "разных", "различных", "ədəd", "dənə", "müxtəlif"]);
+/** Words that end the name of the thing counted: what follows is something else. */
+const countStops = new Set([
+  "than", "and", "or", "in", "on", "at", "for", "from", "to", "with", "if", "that", "who", "which",
+  "чем", "и", "или", "в", "во", "на", "из", "у", "с", "к", "от", "для", "если", "что", "котор",
+  "və", "ya", "ki", "üçün"
+]);
+/** Words that change the number itself: "3 thousand" is not 3. */
+const magnitude = /^(?:hundred|thousand|million|billion|dozen|сот|сто$|тысяч|миллион|миллиард|десят|дюжин|половин|min$|yüz|milyon|milyard|yarım)/;
+
+/** Words whose forms do not look alike: "5 людей" are "5 человек". */
+const unlikeForms = [
+  /^(?:persons?|people)$/,
+  /^m[ae]n$/,
+  /^wom[ae]n$/,
+  /^(?:человек|люд(?:и|ей|ям|ях)$)/,
+  /^(?:реб[её]н|дет(?:и|ей|ям|ях)$)/,
+  /^(?:adam|nəfər|insan)/
+];
+
+/** Two forms of one word: "student" and "students", "ученика" and "учеников". */
+function sameWord(one: string, other: string): boolean {
+  if (unlikeForms.some((forms) => forms.test(one) && forms.test(other))) return true;
+  const [short, long] = one.length <= other.length ? [one, other] : [other, one];
+  if (long.length - short.length > 4) return false;
+  let shared = 0;
+  while (shared < short.length && short[shared] === long[shared]) shared += 1;
+  // Russian endings replace the last letters; English and Azerbaijani ones are added.
+  return /^[а-яё]+$/.test(short) ? shared >= Math.max(3, short.length - 2) : shared >= 3 && shared === short.length;
+}
+
+/** What the question asks the number of, up to three words each: ["red", "balls"] of "How many red balls are ...". */
+function countedIn(question: string): string[][] {
+  const text = lower(plainSigns(question));
+  const found: string[][] = [];
+  for (const asked of text.matchAll(/(?:^|[^\p{L}])(?:how many|number of|сколько|количество|число|neçə) ([^.,;:?!()]+)/gu)) {
+    const counted: string[] = [];
+    for (const next of asked[1].split(" ")) {
+      if (countFillers.has(next)) continue;
+      if (countStops.has(next) || counted.length === 3) break;
+      counted.push(next);
+    }
+    if (counted.length > 0) found.push(counted);
   }
-  return { value: number, unit };
+  // "Sinifdəki şagirdlərin sayı neçədir?": what is counted stands before "sayı".
+  for (const [, counted] of text.matchAll(/(?<!\p{L})(\p{L}{3,}?)(?:l[aə]r)?[ıiuü]n say[ıi]/gu)) found.push([counted]);
+  return found;
+}
+
+/** Whether the question asks how many of this there are: "students" after "How many students ...", "red balls" after "How many red balls ...". */
+function isCounted(words: string, question: string): boolean {
+  const given = words.split(" ");
+  if (given.some((word) => magnitude.test(word))) return false;
+  return countedIn(question).some((counted) => {
+    // Each word in its turn, so "balls" is taken without its "red" and not the other way round.
+    let from = 0;
+    return given.every((word) => {
+      const at = counted.findIndex((next, index) => index >= from && sameWord(next, word));
+      from = at + 1;
+      return at >= 0;
+    });
+  });
+}
+
+/** Whether the question asks for its answer in this: "30 newtons" after "What is its weight in newtons?", "в ньютонах", "nyutonla". */
+function isAskedIn(words: string, question: string): boolean {
+  // "How many apples are in baskets?" asks for no baskets.
+  if (magnitude.test(words) || countedIn(question).length > 0) return false;
+  const given = words.split(" ");
+  const asking = lower(plainSigns(askingPart(question)));
+  return [
+    ...asking.matchAll(/(?<!\p{L})(?:in|в) (\p{L}+(?: \p{L}+){0,2})/gu),
+    ...asking.matchAll(/(?<!\p{L})((?:(?:kvadrat|kub) )?\p{L}{3,})(?:l[aə]| ilə)(?!\p{L})/gu)
+  ].some(([, named]) => {
+    const wanted = named.split(" ");
+    return given.every((word, index) => index < wanted.length && sameWord(wanted[index], word));
+  });
+}
+
+/** The units a question names, and among them the ones it asks for ("Give the answer in seconds"). */
+function unitsIn(question: string): { asked: Unit[]; named: Unit[] } {
+  const asked: Unit[] = [];
+  const named: Unit[] = [];
+  const text = lower(plainSigns(question));
+  const word = `(?:(?:${squareWord}|${cubicWord})(?: |(?<=\\.)))?(?:\\p{L}+|[°%‰₼])(?:\\^?[23](?!\\d))?`;
+  // A rate only of two units, so "cost per hour" still leaves the hour to be read.
+  const found = new RegExp(`(?:${rateOver})(?: ?/ ?| per | в (?=(?:час|минуту|секунду)(?!\\p{L})))\\p{L}+|${word}`, "gu");
+
+  for (const match of text.matchAll(found)) {
+    const unit = readUnit(match[0]);
+    if (!unit) continue;
+    const before = text.slice(0, match.index);
+    const after = text.slice(match.index + match[0].length);
+    // "Convert 0.3 km to metres", "Переведите 3 часа в минуты", "3 saatı dəqiqəyə çevirin".
+    const isConverted =
+      /(?<!\p{L})(?:(?:convert|change|express|turn)\p{L}*(?:[^.?!]|\.(?=\d))* (?:in)?to|(?:перев(?:ед|ест|од)|выраз|преобраз)\p{L}*(?:[^.?!]|\.(?=\d))* в) $/u.test(before) ||
+      /^-?\p{L}{0,3} (?:çevir|keçir)/u.test(after);
+    const isAsked =
+      isConverted ||
+      /(?:^|[^\p{L}])(?:in|how many|how much|сколько|neçə) (?:full |whole |полных |целых |tam )?$/u.test(before) ||
+      // "в секундах" and "в см" are "in seconds" and "in cm"; "в час" is "an hour".
+      (/(?:^|[^\p{L}])в $/u.test(before) && (/ах$/.test(match[0]) || !unit.spelled || unit.per !== "")) ||
+      /^ ilə(?!\p{L})/u.test(after) ||
+      /(?:lə|la)$/.test(match[0]);
+    // A lone letter is a unit after a number ("5 m") and a variable elsewhere.
+    if (/^\p{L}[23]?$/u.test(match[0]) && !isAsked && !/\d ?$/.test(before)) continue;
+    // "bazar günü" is a Sunday and "yanvar ayı" is January: no length of time.
+    if (/^(?:gün|ay|il)[üıi]/u.test(match[0]) && !isAsked) continue;
+    if (isAsked) asked.push(unit);
+    named.push(unit);
+    if (unit.per) {
+      named.push({ ...unit, per: "" }, { name: unit.per, power: "", per: "", spelled: unit.spelled });
+    }
+  }
+  return { asked, named };
+}
+
+const unitKind = (unit: Unit) => `${unitKinds[unit.name]}${unit.per && `/${unitKinds[unit.per]}`}`;
+
+/** The words that say what is asked for, by the kind of unit it is measured in. */
+const quantityWords: Array<[kind: string, words: RegExp]> = [
+  // Temperatures are in degrees too.
+  ["angle", /(?<!\p{L})(?:angle|уг(?:ол|л)|buca[qğ]|temperatur|температур|потепле|похолод)|[∠αβγφ]/u],
+  [
+    "length",
+    /(?<!\p{L})(?:length|width|height|sides?(?!\p{L})|perimeter|distance|radius|diameter|diagonal|area|volume|how (?:far|tall|high|long|wide|deep)|длин|ширин|высот|сторон|периметр|расстояни|радиус|диаметр|диагонал|площад|объ[её]м|uzunlu|hündürlü|tərəf|perimetr|məsafə|diametr|diaqonal|sahə|həcm)/u
+  ],
+  ["volume", /(?<!\p{L})(?:volume|capacity|объ[её]м|вместим|həcm|tutum)/u],
+  ["mass", /(?<!\p{L})(?:mass|weigh|how heavy|масс|вес(?:ит|а|у|ом)?(?!\p{L})|kütlə|çəki)/u],
+  ["time", /(?<!\p{L})(?:time(?!s)|when|how (?:long|old)|age(?!\p{L})|врем|когда|как долго|возраст|vaxt|zaman|müddət|yaş)/u],
+  ["money", /(?<!\p{L})(?:price|cost|pay|paid|money|profit|salary|earn|цен[аеуы]|сто(?:ит|ят|имост)|заплат|денег|прибыл|зарплат|pul(?!\p{L})|ödə|maaş)/u],
+  ["share", /(?<!\p{L})(?:(?:what|which) percent|percentage|какой процент|процентов|neçə faiz)/u],
+  ["rate", /(?<!\p{L})(?:speed|velocity|rate(?!\p{L})|how fast|скорост|sürət)/u]
+];
+
+const quantitiesIn = (text: string) => quantityWords.flatMap(([kind, words]) => (words.test(text) ? [kind] : []));
+
+/** The sentences of a question that ask for something, or all of it when none can be told apart. */
+function askingPart(question: string): string {
+  const asking = lower(plainSigns(question))
+    .split(/(?<=[.?!]) /)
+    .filter((sentence) =>
+      /\?|(?<!\p{L})(?:find|determine|calculate|give(?!n)|what|how|найд|найти|определ|вычисл|сколько|чему|ответ|tap|hesabla|müəyyən|neçə|cavab)/u.test(sentence)
+    );
+  return asking.length > 0 ? asking.join(" ") : question;
+}
+
+/**
+ * What stands between "find" and what is to be found: "Find the *total surface*
+ * area", but not "the side of a square with area ...". Of two, the first is the
+ * one: "площадь прямоугольника со сторонами 5 см и 4 см" asks for no side.
+ */
+const foundAfter =
+  "(?<!\\p{L})(?:find|calculate|determine|what is|what's|найдите|найти|вычислите|определите|чему равн[аоы]?|чему равен|как(?:ова?|ую|ая|ой)) " +
+  "(?:(?!(?:of|with|if|when|whose|from|и|с|у|по|при|если|area|volume|площадь|объ[её]м) )[\\p{L}']+ ){0,3}?";
+const areaAsked = new RegExp(`${foundAfter}(?:area|площадь(?!ю| котор))(?!\\p{L})|sahə\\p{L}* (?:tap|hesabla|müəyyən|neçə|nə)`, "u");
+const volumeAsked = new RegExp(`${foundAfter}(?:volume|объ[её]м)(?!\\p{L}| котор)|həcm\\p{L}* (?:tap|hesabla|müəyyən|neçə|nə)`, "u");
+const lengthAsked = new RegExp(
+  `${foundAfter}(?:length|width|height|sides?|perimeter|distance|radius|diameter|diagonal|edge|длин|ширин|высот|сторон|периметр|расстояни|радиус|диаметр|диагонал|ребр)|` +
+    "how (?:far|tall|high|long|wide|deep)|" +
+    "(?:uzunlu|hündürlü|tərəf|perimetr|məsafə|radius|diametr|diaqonal)\\p{L}* (?:tap|hesabla|müəyyən|neçə|nə)",
+  "u"
+);
+
+/**
+ * Whether a length was given where the question names the square or cubic unit
+ * of its answer: "250 cm" for an area in cm². A question can name cm² for
+ * something else ("The area is 64 cm². Find the side."), so the unit counts
+ * only when it is asked for, or belongs to the area or volume that is.
+ */
+function missesPower(unit: Unit, asking: string, asked: Unit[], named: Unit[]): boolean {
+  if (unit.per || unitKinds[unit.name] !== "length" || lengthAsked.test(asking)) return false;
+  const area = areaAsked.test(asking);
+  const volume = volumeAsked.test(asking);
+  const powers = (units: Unit[]) => units.filter((other) => other.name === unit.name && !other.per).map((other) => other.power);
+  let wanted = powers(asked);
+  if (wanted.length === 0) wanted = powers(named).filter((power) => (power === "^2" && area) || (power === "^3" && volume));
+  return wanted.length > 0 && !wanted.includes("") && !wanted.includes(unit.power);
+}
+
+/**
+ * Whether "20%" can be the answer to a question whose key is a plain 20: only
+ * where per cent is asked for, since 0.5% is not a probability of 0.5. An
+ * amount given in per cent ("a discount of 20%") does not ask for one, and
+ * then the rest of the question decides (see unitFits).
+ */
+function percentFits(question: string): boolean | null {
+  const text = lower(plainSigns(question));
+  if (!/%|percent|процент|faiz/.test(text)) return false;
+  if (/(?<!\d[ \\-]{0,2})(?:%|percent|процент|faiz)/.test(text)) return true;
+  // "How did the price change?" after two changes in per cent.
+  if (/chang|измен|dəyiş/.test(askingPart(question))) return true;
+  return /(?:find|calculate|what is|how much is|найдите|найти|вычислите|сколько будет|чему равн[оы]) \d+(?:[.,]\d+)? ?(?:%|percent|процент\p{L}*)(?!\p{L}| ?[+-])|\d ?(?:%|faiz)\S* (?:tap|hesabla)/u.test(text)
+    ? false
+    : null;
+}
+
+/**
+ * Whether a unit the student wrote fits the question, when the key has none
+ * to compare it with: "252 seconds" is right where the answer is asked for in
+ * seconds, and "252 minutes" and "252 metres" are not.
+ *
+ * A unit the question asks for settles it. Otherwise a short form ("16 m") is
+ * taken as it always has been, but for a length in place of the square unit
+ * the question names (see missesPower) and a "%" nobody asked for. A written
+ * out one, or a speed, has to be of the kind the question asks for ("45 degrees" for
+ * an angle), or names when it does not say, and the question must give no other
+ * unit of that kind.
+ */
+function unitFits(unit: Unit, question: string): boolean {
+  const { asked, named } = unitsIn(question);
+  // "24 cm" for an area is taken as it always has been, "24 centimetres" is a length.
+  const sameUnit = (other: Unit) =>
+    other.name === unit.name &&
+    other.per === unit.per &&
+    (!other.power || (!unit.power && !unit.spelled) || other.power === unit.power);
+  const kind = unitKind(unit);
+  const asking = askingPart(question);
+  if (missesPower(unit, asking, asked, named)) return false;
+
+  const wanted = asked.filter((other) => unitKind(other) === kind);
+  if (wanted.length > 0) return wanted.some(sameUnit);
+  if (unit.name === "%") {
+    const fits = percentFits(question);
+    if (fits !== null) return fits;
+  } else if (!unit.spelled) return true;
+
+  // Another unit is asked for, or the number of something.
+  if (unitsIn(asking).asked.length > 0) return false;
+  const countsThings = countedIn(question).some(
+    (counted) => quantitiesIn(counted.join(" ")).length === 0 && !counted.some((word) => readUnit(word) !== null)
+  );
+  // "Temperatur neçə dəyişdi?" asks how much, with the word for how many.
+  if (countsThings && !(unit.name === "°" && /temperatur|температур/u.test(asking))) return false;
+  const quantities = quantitiesIn(asking);
+  const isAskedKind = quantities.includes(unit.per ? "rate" : kind);
+  if (quantities.length > 0 && !isAskedKind) return false;
+
+  const given = named.filter((other) => unitKind(other) === kind);
+  if (given.length > 0) return given.every((other) => other.name === unit.name && other.per === unit.per);
+  if (unit.per) {
+    // A speed nobody wrote in the question has to come from its own distance and time.
+    return [unit.name, unit.per].every((part) => {
+      const parts = named.filter((other) => !other.per && unitKinds[other.name] === unitKinds[part]);
+      return parts.length > 0 && parts.every((other) => other.name === part);
+    });
+  }
+  // "Find x in the drawing" can be an angle as well as anything else.
+  if (unit.name === "°" && quantities.length === 0 && named.length === 0) return true;
+  // "0.5 percent" is not 0.5, unless percent is what the question is about.
+  return isAskedKind;
+}
+
+/** The one letter a question asks for ("Find y", "Find its y-coordinate"), or "". */
+function letterAsked(question: string): string {
+  const text = lower(plainSigns(question)).replace(/-coordinate/g, "");
+  if (/(?:найдите|найти) (?:её |ее |его )?ординату|ordinatını tap/.test(text)) return "y";
+  if (/(?:найдите|найти) (?:её |ее |его )?абсциссу|absisini tap/.test(text)) return "x";
+  const found =
+    /(?:^|[^\p{L}])(?:find|value of|найдите|найти|значение|чему равен|чему равно) (?:its |the )?(?:value of )?(?:значение )?(\p{L})(?![\p{L}\d^(]| ?[+*/=-] ?[\p{L}\d(])/u.exec(
+      text
+    );
+  if (!found) return "";
+  const letter = latinTwins[found[1]] ?? found[1];
+  // "Find a number" asks for no letter, and neither does a Russian one-letter word.
+  const isArticle = letter === "a" && /^ (?!if|when|where|если|при)\p{L}{2}/u.test(text.slice(found.index + found[0].length));
+  return /^[a-z]$/.test(letter) && !isArticle ? letter : "";
+}
+
+/** Whether "y = " in front of a number names what the question is about. */
+function letterFits(letter: string, question: string): boolean {
+  const asked = letterAsked(question);
+  if (asked) return asked === letter;
+  const text = lower(plainSigns(question));
+  return [...text.matchAll(/\p{L}+/gu)].some((match) => (latinTwins[match[0]] ?? match[0]) === letter);
+}
+
+/** "a + b = 16" without its "a + b =", when that is just what the question asks the value of. */
+function withoutAskedSum(answer: string, question: string): string {
+  const [, sum, value] = /^([^=]*\p{L}[^=]*[+*/-][^=]*)=([^=]+)$/u.exec(lower(plainSigns(answer))) ?? [];
+  if (sum === undefined) return answer;
+  const squeeze = (text: string) => text.replace(/ /g, "");
+  const text = squeeze(lower(plainSigns(question)));
+  const asked = ["valueof", "find", "calculate", "значение", "значениесуммы", "найдите", "чемуравно"].some((before) => {
+    const at = text.indexOf(before + squeeze(sum));
+    return at >= 0 && /^(?:$|[.,;?!]|(?:if|when|если|при)(?!\p{L}?[+*/^-]))/u.test(text.slice(at + before.length + squeeze(sum).length));
+  });
+  return asked ? value.trim() : answer;
+}
+
+/** "в 3 раза" without its "в", when the question asks "Во сколько раз": the word it puts in front of "how many" may stand in front of the number. */
+function withoutAskedLead(answer: string, question: string): string {
+  const [, lead, rest] = /^(in|by|after|во?|на|за|через) ([+-]?\d.*)$/u.exec(lower(plainSigns(answer))) ?? [];
+  if (lead === undefined) return answer;
+  const asked = new RegExp(`(?<!\\p{L})${lead === "в" ? "во?" : lead} ?(?:how many|how much|сколько)(?!\\p{L})`, "u");
+  return asked.test(lower(plainSigns(question))) ? rest : answer;
 }
 
 /**
@@ -1271,19 +1807,39 @@ export function parseNumericAnswer(value: string): { value: Rational; unit: stri
  * The unit may be left out on either side ("115" for "115°", "16" for
  * "16 cm"), since students cannot type the signs easily and keys are now
  * written without them. Where both give a unit, it must be the same one, so
- * "16 m" is still wrong against "16 cm".
+ * "16 m" is still wrong against "16 cm". Where only the student gives one, it
+ * must fit the question (see unitFits), and any other word must be what the
+ * question counts: "7 students" for "How many students ...?" (see isCounted), or
+ * asks for its answer in: "30 newtons" (see isAskedIn).
+ *
+ * "y = 13" is 13 when the question is about y. The other way round is not
+ * taken: a key of "x = 4" can be the equation of a line, and 4 is not one.
  *
  * Only exact equality counts: "0.33" is not "1/3". A rounded decimal is a
  * different answer, and accepting it would mark wrong working right.
  */
-export function numbersMatch(answer: string, correctAnswer: string): boolean {
-  const given = parseNumericAnswer(answer);
-  const expected = parseNumericAnswer(correctAnswer);
-  if (!given || !expected) return false;
-  if (given.unit && expected.unit && given.unit !== expected.unit) return false;
-  return (
-    given.value.numerator * expected.value.denominator === expected.value.numerator * given.value.denominator
+export function numbersMatch(answer: string, correctAnswer: string, question?: string): boolean {
+  const given = readNumber(
+    question === undefined ? answer : withoutAskedLead(withoutAskedSum(answer, question), question)
   );
+  const expected = readNumber(correctAnswer);
+  if (!given || !expected || expected.word) return false;
+  if (given.value.numerator * expected.value.denominator !== expected.value.numerator * given.value.denominator) {
+    return false;
+  }
+
+  if (expected.letter) {
+    if (given.letter !== expected.letter) return false;
+  } else if (given.letter && question !== undefined && !letterFits(given.letter, question)) {
+    return false;
+  }
+
+  if (given.word) {
+    return !expected.unit && question !== undefined && (isCounted(given.word, question) || isAskedIn(given.word, question));
+  }
+  if (!given.unit) return true;
+  if (expected.unit) return unitText(given.unit) === unitText(expected.unit);
+  return question === undefined || unitFits(given.unit, question);
 }
 
 
@@ -1380,8 +1936,29 @@ export const studentTestLimits = {
   maxOption: 300,
   maxAnswer: 300,
   maxExplanation: 2000,
+  /**
+   * All the text of one test together (see studentTestTextLength). Each field
+   * has its own limit, and thirty questions filled to all of them came to four
+   * times this, which every reader of the test had to carry.
+   */
+  maxTotalText: 60_000,
   maxMinutes: 180
 } as const;
+
+/** How many characters a test's title and the questions its owner wrote come to, for `maxTotalText`. */
+export function studentTestTextLength(test: Pick<StudentTestDraft, "title" | "items">): number {
+  return test.items.reduce(
+    (sum, item) =>
+      item.kind === "own"
+        ? sum +
+          item.prompt.length +
+          item.correctAnswer.length +
+          item.explanation.length +
+          item.options.reduce((length, option) => length + option.length, 0)
+        : sum,
+    test.title.length
+  );
+}
 
 // ---------------------------------------------------------------------------
 // ChatGPT: explaining a mistake, and writing questions (25 Nov 2026)
@@ -1459,6 +2036,8 @@ export interface QuestionReport {
   imageUrl: string | null;
   /** The bank question it came from, while that is still in the bank. */
   questionId: string | null;
+  /** The reading text the question is about, while both are in the bank. Absent from an API that predates it. */
+  passage?: { title: string; body: string } | null;
   /** The student-made test it came from, while that test still exists. */
   studentTest: { id: string; title: string; visibility: TestVisibility } | null;
 }

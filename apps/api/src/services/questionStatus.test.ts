@@ -12,6 +12,10 @@ describe("statusAfterSave", () => {
     assert.equal(statusAfterSave("image-pending", { imageUrl: "https://example.test/diagram.png" }), "ready");
   });
 
+  test("so does the admin saying that it needs none", () => {
+    assert.equal(statusAfterSave("image-pending", { imageUrl: null }, true), "ready");
+  });
+
   test("a draft saved complete through the form is ready, picture or not", () => {
     assert.equal(statusAfterSave("draft", { imageUrl: null }), "ready");
     assert.equal(statusAfterSave("draft", { imageUrl: "https://example.test/diagram.png" }), "ready");

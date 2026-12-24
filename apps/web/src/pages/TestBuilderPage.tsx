@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AttemptSummary, CustomDifficulty, Difficulty, DifficultyMode, Sector } from "@grade9/shared";
 import {
   customDifficulties,
@@ -8,7 +8,8 @@ import {
   fullMockSector,
   levelsDrawn,
   sectorSubjects,
-  sectors
+  sectors,
+  timeForServed
 } from "@grade9/shared";
 import { navigate, useRouteParam } from "../app/router";
 import { ResumeTestBanner } from "../components/ResumeTestBanner";
@@ -17,8 +18,9 @@ import { SignInAgainButton } from "../features/auth/SignInAgainButton";
 import { useClaimedHistoryVersion } from "../features/auth/useHistoryClaim";
 import { fill } from "../features/friends/fill";
 import { needsSignInAgain } from "../features/profile/profileText";
-import { saveActiveTest } from "../lib/examSession";
+import { saveStartedTest } from "../lib/examSession";
 import { formatPercent, useLanguage, type TranslationKey } from "../lib/i18n";
+import { peekIdentity } from "../lib/studentKey";
 import { difficultyLabel, sectorNote, subjectLabel, testErrorText, topicLabel } from "../lib/testText";
 import {
   fetchCatalog,
@@ -141,7 +143,7 @@ function boxValue(text: string, settled: number, min: number, max: number): numb
 }
 
 /** A custom number box: what is typed, and the number it last settled on. */
-function useNumberBox(initial: number, min: number, max: number) {
+export function useNumberBox(initial: number, min: number, max: number) {
   const [text, setText] = useState(String(initial));
   const [settled, setSettled] = useState(initial);
   const value = boxValue(text, settled, min, max);
@@ -152,6 +154,11 @@ function useNumberBox(initial: number, min: number, max: number) {
     // Digits only, so the box can be emptied and refilled but never holds
     // something that is not a number on its way to the request.
     change: (next: string) => setText(next.replace(/\D/g, "")),
+    // A number from somewhere else, such as a test that was saved with it.
+    set: (next: number) => {
+      setSettled(next);
+      setText(String(next));
+    },
     // Shows the student the number the test will use, once they are done typing.
     settle: () => {
       setSettled(value);
@@ -253,6 +260,21 @@ export function TestBuilderPage() {
   // while it is on screen says it again in the new language.
   const [error, setError] = useState<{ key: TranslationKey } | { cause: unknown } | null>(null);
 
+  // It was about the test asked for then, not about the one chosen since.
+  useEffect(() => {
+    setError(null);
+  }, [subjectId, topicIds, fullMock, sector, difficultyMode, customDifficulty]);
+
+  // Whether this page is still open when the test arrives: one that takes
+  // long must not open over the page the student has gone to since.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+
   const requestedSubject = useRouteParam("subject");
   // The dashboard's "practise next" sends one topic along with its subject.
   const requestedTopic = useRouteParam("topic");
@@ -291,7 +313,7 @@ export function TestBuilderPage() {
     }
 
     const first =
-      catalog.find((subject) => subject.id === requestedSubject) ??
+      catalog.find((subject) => subject.id === requestedSubject && subject.total > 0) ??
       catalog.find((subject) => subject.total > 0) ??
       catalog[0];
 
@@ -402,6 +424,7 @@ export function TestBuilderPage() {
     // be asked for whatever pressed it.
     if (availableCount === 0) return;
 
+    const { userId } = peekIdentity();
     setGenerating(true);
 
     try {
@@ -414,16 +437,15 @@ export function TestBuilderPage() {
         language
       });
 
-      saveActiveTest({
+      const active = {
         test: response.test,
         startedAt: Date.now(),
         short: response.short,
         requestedCount: response.requestedCount,
         answers: {},
         currentIndex: 0
-      });
-
-      navigate("/exam");
+      };
+      if (saveStartedTest(active, { here: here.current, userId })) navigate("/exam");
     } catch (cause) {
       setError({ cause });
     } finally {
@@ -550,6 +572,16 @@ export function TestBuilderPage() {
   ).reverse();
   const baseSide = (climbReady ? waypoints.length : 1) % 2 === 0 ? "right" : "left";
 
+  // The minutes the test will really have: one the bank cannot fill gets only
+  // its share of them, as the API works it out. Null for an untimed test.
+  const askedMinutes =
+    difficultyMode === "custom"
+      ? untimed
+        ? null
+        : minutesBox.value * papers
+      : difficultyPresets[difficultyMode].timeLimitMinutes * papers;
+  const servedMinutes = timeForServed(askedMinutes, shownCount, requestedCount);
+
   // The level at the base of the climb, in the words of its card: "Easy ·
   // 10 questions in 15 minutes", or a custom test's own numbers.
   const levelDetail =
@@ -575,12 +607,15 @@ export function TestBuilderPage() {
   // With nothing ticked the real problem is the topics, not the size of the
   // bank: "the bank only has 0" sent students looking for missing questions.
   const readyLine = !climbReady ? (
-    <span className="summary-warning" role="status">
+    <span className="summary-warning" role="status" key="empty">
       {emptyMessage}
     </span>
   ) : (
     <>
-      <span className="climb-count-text">{withBoldNumber(tn("builder.ready", shownCount), shownCount)}</span>
+      {/* Keyed, like the warning above: the two were one element to React, and
+          swapping their contents failed on a page the browser had translated,
+          which took the whole builder down. */}
+      <span className="climb-count-text" key="ready">{withBoldNumber(tn("builder.ready", shownCount), shownCount)}</span>
       {availableCount < requestedCount && (
         <span className="summary-warning">
           {" "}
@@ -588,6 +623,9 @@ export function TestBuilderPage() {
             requested: String(requestedCount),
             available: String(availableCount)
           })}
+          {servedMinutes !== null &&
+            servedMinutes !== askedMinutes &&
+            fill(t("builder.shortTime"), { minutes: tn("count.minutes", servedMinutes) })}
         </span>
       )}
     </>

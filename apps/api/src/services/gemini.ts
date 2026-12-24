@@ -1,5 +1,5 @@
 import { parseModelJson } from "./aiJson";
-import { OpenAiError, type JsonReply, type JsonRequest, type OpenAiClient, type OpenAiPart } from "./openai";
+import { fenced, OpenAiError, type JsonReply, type JsonRequest, type OpenAiClient, type OpenAiPart } from "./openai";
 
 /**
  * Gemini behind the same two calls as ChatGPT (see openai.ts), chosen with
@@ -203,7 +203,7 @@ export function createGeminiClient({ apiKey, baseUrl, model = GEMINI_MODEL, retr
       try {
         const reply = await askForJson({
           instructions: MODERATION_INSTRUCTIONS,
-          parts: [{ type: "input_text", text: `<text>\n${text}\n</text>` }],
+          parts: [{ type: "input_text", text: fenced("text", text) }],
           name: "moderation",
           schema: { type: "object", properties: { flagged: { type: "boolean" } }, required: ["flagged"] },
           maxOutputTokens: 200,

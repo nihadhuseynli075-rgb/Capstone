@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { SentFriendRequest } from "@grade9/shared";
-import { useLanguage } from "../../lib/i18n";
+import { useLanguage, type TranslationKey } from "../../lib/i18n";
 import { Field, focusFirstError } from "../auth/AuthLayout";
 import { fill } from "./fill";
 
@@ -25,8 +25,11 @@ export function AddFriendPanel({
   const { t } = useLanguage();
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
+  // What went wrong and what was sent, worded as they are drawn, so both follow
+  // a change of the site language.
+  const [failure, setFailure] = useState<{ key: TranslationKey } | { cause: unknown } | null>(null);
+  const [sent, setSent] = useState<{ key: TranslationKey; name: string } | null>(null);
+  const error = failure === null ? null : "key" in failure ? t(failure.key) : explain(failure.cause);
 
   // Once a request has been answered or a friend removed, here or in another
   // browser, "Request sent to Aysel", "You and Aysel are now friends" or the
@@ -34,7 +37,7 @@ export function AddFriendPanel({
   // opposite of what the page now shows.
   useEffect(() => {
     setSent(null);
-    setError(null);
+    setFailure(null);
   }, [resetSignal]);
 
   async function handleSubmit(event: FormEvent) {
@@ -43,22 +46,23 @@ export function AddFriendPanel({
     setSent(null);
 
     if (typed.trim().length === 0) {
-      setError(t("friends.error.invalidLookup"));
+      setFailure({ key: "friends.error.invalidLookup" });
       focusFirstError("friend-lookup");
       return;
     }
 
-    setError(null);
+    setFailure(null);
     setSending(true);
 
     try {
       const result = await onSend(typed);
-      const message = result.outcome === "accepted" ? t("friends.nowFriends") : t("friends.sent");
-
-      setSent(fill(message, { name: result.person.fullName }));
+      setSent({
+        key: result.outcome === "accepted" ? "friends.nowFriends" : "friends.sent",
+        name: result.person.fullName
+      });
       setTyped("");
     } catch (cause) {
-      setError(explain(cause));
+      setFailure({ cause });
       focusFirstError("friend-lookup");
     } finally {
       setSending(false);
@@ -71,7 +75,7 @@ export function AddFriendPanel({
 
       {sent && (
         <p className="success-banner" role="status">
-          {sent}
+          {fill(t(sent.key), { name: sent.name })}
         </p>
       )}
 
@@ -97,7 +101,7 @@ export function AddFriendPanel({
           disabled={sending}
           onChange={(event) => {
             setTyped(event.target.value);
-            setError(null);
+            setFailure(null);
           }}
         />
 

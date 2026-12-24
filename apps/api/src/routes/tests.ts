@@ -6,6 +6,7 @@ import type {
   PauseState,
   QuestionType,
   ReportReason,
+  ReviewPassage,
   Sector,
   TestResult,
   TestSettings
@@ -40,21 +41,21 @@ import {
   listAttempts,
   pauseAttempt,
   PauseUnavailableError,
-  resumeAttempt
+  resumeAttempt,
+  type AttemptQuestion
 } from "../repositories/attemptRepository";
 import { pausedSecondsAfter, secondsRun } from "../services/attemptClock";
 import { compareToPrevious, markAttempt, resolveAnswers, writtenAnswersToMark } from "../services/marking";
 import { generateMockTest, recordedDifficultyMode, toAttemptQuestion, toExamQuestion } from "../services/mockTestGenerator";
 import { aiEnabled, env } from "../lib/env";
-import { examPassages } from "../repositories/passageRepository";
-import { getQuestion } from "../repositories/questionRepository";
+import { passagesOfQuestions } from "../repositories/passageRepository";
 import { explainChecked } from "../services/aiExplain";
 import { createExplainExchanges } from "../services/explainExchanges";
 import { aiClientFromEnv } from "../services/aiClient";
 import { createExplainAllowance } from "../services/explainAllowance";
 import { OpenAiError } from "../services/openai";
 import { createRateLimiter } from "../services/rateLimiter";
-import { loadQuestionImage, markWrittenAnswers } from "../services/writtenMarking";
+import { loadQuestionImage, markWrittenAnswers, type MarkingPassage } from "../services/writtenMarking";
 import {
   canClaimFrom,
   canUseStudentKey,
@@ -444,15 +445,55 @@ const submitSchema = z.object({
       // submitted, and each failure reopened it. So the paper could never be
       // handed in, and could be made to stand submitted on purpose, which is
       // when row level security lets the student read the paper's answers
-      // (migration 0014): the answer key, then a resubmit. Other control
-      // characters are stored fine and are left alone.
+      // (migration 0014): the answer key, then a resubmit. Half an emoji (one
+      // surrogate without its other half) is refused by Postgres in the same
+      // way, so it goes too. Other control characters are stored fine and are
+      // left alone.
       answer: z
         .string()
         .max(writtenAnswerMaxLength)
-        .transform((answer) => answer.replace(/\u0000/g, ""))
+        .transform((answer) => answer.replace(/[\u0000\p{Surrogate}]/gu, ""))
     })
   ).max(MAX_PAPER_QUESTIONS)
 });
+
+/**
+ * The reading text of each question that has one, by position. The attempt
+ * keeps no copy of it, so it comes from the bank. `missing` stands for one
+ * that could not be had: for the marker, a written answer about it is then
+ * left unmarked (see markWrittenAnswer). When the bank cannot be read at all,
+ * nothing says which questions have a text, so every written one is missing it.
+ */
+async function passagesByPosition(questions: AttemptQuestion[]): Promise<Map<number, MarkingPassage>> {
+  try {
+    const found = await passagesOfQuestions(questions.flatMap((question) => (question.questionId ? [question.questionId] : [])));
+    return new Map(
+      questions.flatMap((question): Array<[number, MarkingPassage]> => {
+        const passage = question.questionId ? found.get(question.questionId) : undefined;
+        return passage ? [[question.position, passage]] : [];
+      })
+    );
+  } catch (error) {
+    console.error("[passages] A paper's reading texts could not be read:", error);
+    return new Map(
+      questions
+        .filter((question) => question.type === "open-ended" && question.questionId)
+        .map((question) => [question.position, "missing"])
+    );
+  }
+}
+
+/** The texts as a result carries them: each once, with the questions about it. */
+function reviewPassages(passages: Map<number, MarkingPassage>): ReviewPassage[] {
+  const shown = new Map<string, ReviewPassage>();
+  for (const [position, passage] of passages) {
+    if (passage === "missing") continue;
+    const entry = shown.get(passage.id) ?? { ...passage, positions: [] };
+    entry.positions.push(position);
+    shown.set(passage.id, entry);
+  }
+  return [...shown.values()];
+}
 
 testsRouter.post("/:attemptId/submit", async (request, response, next) => {
   const parsed = submitSchema.safeParse(request.body);
@@ -560,7 +601,8 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
 
       // Written answers go to the AI marker first, all at once. One it cannot
       // reach comes back unmarked and is left out of the score, never failed.
-      const written = await markWrittenAnswers(attempt.questions, answers, refusedBy ? null : undefined);
+      const passages = await passagesByPosition(attempt.questions);
+      const written = await markWrittenAnswers(attempt.questions, answers, refusedBy ? null : undefined, passages);
 
       const marked = markAttempt(attempt.questions, parsed.data.answers, written);
 
@@ -612,7 +654,8 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
             topicIds: attempt.settings.topicIds
           },
           history
-        )
+        ),
+        passages: reviewPassages(passages)
       };
 
       response.json(result);
@@ -845,6 +888,7 @@ testsRouter.get("/attempts/:attemptId", async (request, response, next) => {
         counted: !(question.score === null && question.isCorrect === null),
         position: question.position
       })),
+      passages: reviewPassages(await passagesByPosition(attempt.questions)),
       // The title its maker gave a student-made test, while the test is there.
       studentTest: await (async () => {
         if (!attempt.studentTestId) return null;
@@ -903,14 +947,6 @@ testsRouter.post("/:attemptId/report", async (request, response, next) => {
   }
   const { studentKey, position, reason, details } = parsed.data;
 
-  const tooMany = reportsPerAddress.take(addressOf(request)) > 0 || reportsPerStudent.take(studentKey) > 0;
-  if (tooMany) {
-    return response.status(429).json({
-      code: "too-many-reports",
-      message: "You have sent a lot of reports in the last hour. Wait a while, then try again."
-    });
-  }
-
   try {
     if (!(await canUseStudentKey(request, studentKey, { writing: true }))) {
       return response.status(401).json({ message: "Sign in again to continue." });
@@ -927,6 +963,16 @@ testsRouter.post("/:attemptId/report", async (request, response, next) => {
 
     const question = attempt.questions.find((item) => item.position === position);
     if (!question) return response.status(404).json({ message: "That question is not on this test." });
+
+    // Counted only once the test is known to be the student's own: taken any
+    // earlier, requests carrying somebody else's id used up that student's
+    // reports, or their whole school's, without being let in.
+    if (reportsPerStudent.take(studentKey) > 0 || reportsPerAddress.take(addressOf(request)) > 0) {
+      return response.status(429).json({
+        code: "too-many-reports",
+        message: "You have sent a lot of reports in the last hour. Wait a while, then try again."
+      });
+    }
 
     const account = await signedInAccount(request);
     const saved = await createReport({
@@ -1008,6 +1054,15 @@ function aiFailure(error: OpenAiError): { code: string; message: string } {
 }
 
 /**
+ * Whether a failed call cost nothing: the service answered with an error, or
+ * was never reached. One that timed out may have been written and charged.
+ */
+function isFree(error: unknown): boolean {
+  if (!(error instanceof OpenAiError)) return false;
+  return error.kind === "http" || (error.kind === "unreachable" && !/time|abort/i.test(error.message));
+}
+
+/**
  * What went wrong, in a few words for whoever reads the response in the
  * browser's network panel ("incomplete", "http 503"): the host's logs are not
  * always to hand (5 Dec 2026). Only the kind and status, never the service's
@@ -1062,7 +1117,7 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
       return claim.refused === "full"
         ? response.status(409).json({ code: "explain-full", message: "That question has had as many replies as it can." })
         : response.status(429).json({
-            code: "too-many-explanations",
+            code: "explain-busy",
             message: "A reply to this question is already being written. Wait for it, then ask again."
           });
     }
@@ -1096,14 +1151,8 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
 
       // The reading text is not copied onto the attempt, so it comes from the
       // bank. One that has gone leaves the explanation to say it cannot see it.
-      const passage = await (async () => {
-        if (!question.questionId) return null;
-        const passageId = (await getQuestion(question.questionId))?.passageId;
-        return passageId ? ((await examPassages([passageId])).get(passageId) ?? null) : null;
-      })().catch((error: unknown) => {
-        console.error("[ai] A question's reading text could not be read:", error);
-        return null;
-      });
+      const found = (await passagesByPosition([question])).get(position);
+      const passage = found && found !== "missing" ? found : null;
 
       const explained = await explainChecked(
         question,
@@ -1115,6 +1164,15 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
       }
       kept = { question: ask, reply: explained.reply };
       response.json({ reply: explained.reply });
+    } catch (error) {
+      // Nothing was paid for, so nothing is counted: an hour of the service
+      // being down used up the student's allowance and the day's. The
+      // address's place stays taken, which still limits a script.
+      if (isFree(error)) {
+        explainPerStudent.giveBack(studentKey);
+        explainPerDay.giveBack("everyone");
+      }
+      throw error;
     } finally {
       claim.slot.end(kept);
       explainAllowance.settle(studentKey, allowanceKey, kept !== null);

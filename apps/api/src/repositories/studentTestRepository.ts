@@ -11,6 +11,7 @@ import type {
 import { isUuid } from "../lib/ids";
 import { PublicError } from "../lib/publicError";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
+import { bankIdsOf } from "../services/studentTests";
 import { peopleById } from "./friendRepository";
 
 /**
@@ -30,16 +31,73 @@ function client(): SupabaseClient {
   return supabaseAdmin;
 }
 
+/** Postgres's and PostgREST's words for a table or a column that a migration not yet run would add. */
+const isMissing = (error: { code?: string }) => ["42P01", "PGRST205", "42703", "PGRST204"].includes(error.code ?? "");
+
 /** A failure worded for whoever has to fix it, naming the migration when the table is missing. */
 function testsError(action: string, error: { code?: string; message: string }): Error {
-  const missing = ["42P01", "PGRST205", "42703", "PGRST204"].includes(error.code ?? "");
-  const hint = missing
+  const hint = isMissing(error)
     ? " Part of the database is missing: run migration 0020 (supabase/migrations/0020_student_tests_and_reports.sql) in the Supabase SQL editor."
     : "";
   return new PublicError(`Failed to ${action}.${hint}`, error.message);
 }
 
 const COLUMNS = "id, owner_id, title, subject_id, difficulty, visibility, time_limit_minutes, items, created_at, updated_at";
+
+/**
+ * What a list shows of a test, without its questions: fifty tests used to be
+ * read whole, which can be megabytes, to show fifty titles. How many questions
+ * each has comes from two small columns the database keeps in step itself
+ * (migration 0022).
+ */
+const LIST_COLUMNS =
+  "id, owner_id, title, subject_id, difficulty, visibility, time_limit_minutes, created_at, question_count, bank_question_ids";
+
+type Row = Record<string, unknown>;
+type Answer = { data: unknown; error: { code?: string; message: string } | null };
+
+/**
+ * Rows for a list. A database that has not had migration 0022 yet does not
+ * know the two columns, and is asked for the questions instead, as before.
+ */
+export async function readListRows(read: (columns: string) => PromiseLike<Answer>): Promise<Answer & { data: Row[] }> {
+  let answer = await read(LIST_COLUMNS);
+  if (answer.error && isMissing(answer.error)) answer = await read(COLUMNS);
+  return { data: (answer.data ?? []) as Row[], error: answer.error };
+}
+
+/** The questions of a listed test: how many its owner wrote, and the ids of its bank picks. */
+export function questionsOf(row: Row): { written: number; bankIds: string[] } {
+  if (Array.isArray(row.items)) {
+    const bankIds = bankIdsOf(row.items as StudentTestItem[]);
+    return { written: row.items.length - bankIds.length, bankIds };
+  }
+  const bankIds = Array.isArray(row.bank_question_ids) ? row.bank_question_ids.map(String) : [];
+  return { written: Number(row.question_count ?? 0) - bankIds.length, bankIds };
+}
+
+/** Ids looked up in one request: they travel in its address, which has a longest length. */
+const IDS_AT_ONCE = 100;
+
+/** Which of these bank questions can still go on a paper (see isPickable). */
+async function stillInBank(ids: string[]): Promise<Set<string>> {
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += IDS_AT_ONCE) batches.push(ids.slice(start, start + IDS_AT_ONCE));
+
+  const found = await Promise.all(
+    batches.map(async (batch) => {
+      const { data, error } = await client()
+        .from("questions")
+        .select("id")
+        .in("id", batch)
+        .eq("status", "ready")
+        .neq("type", "open-ended");
+      if (error) throw testsError("count the questions of the tests", error);
+      return (data ?? []).map((row) => row.id as string);
+    })
+  );
+  return new Set(found.flat());
+}
 
 function toTest(row: Record<string, unknown>): StudentTest {
   return {
@@ -67,27 +125,23 @@ function toRow(draft: StudentTestDraft) {
   };
 }
 
-/** Tests as a list shows them, with their authors; a test whose author cannot be shown is left out. */
-async function summarise(tests: StudentTest[]): Promise<StudentTestSummary[]> {
-  const people = await peopleById([...new Set(tests.map((test) => test.ownerId))]);
-  return tests.flatMap((test) => {
-    const author = people.get(test.ownerId);
-    return author ? [summaryOf(test, author)] : [];
+/**
+ * Tests as a list shows them, with their authors; a test whose author cannot
+ * be shown is left out. A bank question that has left the bank since is not
+ * counted, as it is not on the paper either.
+ */
+async function summarise(rows: Row[]): Promise<StudentTestSummary[]> {
+  const listed = rows.map((row) => ({ row, ...questionsOf(row) }));
+  const [people, inBank] = await Promise.all([
+    peopleById([...new Set(rows.map((row) => row.owner_id as string))]),
+    stillInBank([...new Set(listed.flatMap((test) => test.bankIds))])
+  ]);
+  return listed.flatMap(({ row, written, bankIds }) => {
+    const author = people.get(row.owner_id as string);
+    if (!author) return [];
+    const { ownerId: _ownerId, items: _items, updatedAt: _updatedAt, ...shown } = toTest(row);
+    return [{ ...shown, questionCount: written + bankIds.filter((id) => inBank.has(id)).length, author }];
   });
-}
-
-export function summaryOf(test: StudentTest, author: FriendPerson): StudentTestSummary {
-  return {
-    id: test.id,
-    title: test.title,
-    subjectId: test.subjectId,
-    difficulty: test.difficulty,
-    visibility: test.visibility,
-    timeLimitMinutes: test.timeLimitMinutes,
-    questionCount: test.items.length,
-    createdAt: test.createdAt,
-    author
-  };
 }
 
 export async function getTest(id: string): Promise<StudentTest | null> {
@@ -112,23 +166,37 @@ export async function listOwnTests(ownerId: string): Promise<StudentTest[]> {
 /** One person's tests as `viewer` may see them: all of them for a friend, public ones otherwise. */
 export async function listTestsBy(ownerId: string, everything: boolean): Promise<StudentTestSummary[]> {
   if (!isUuid(ownerId)) return [];
-  let query = client().from("student_tests").select(COLUMNS).eq("owner_id", ownerId);
-  if (!everything) query = query.eq("visibility", "public");
-  const { data, error } = await query.order("created_at", { ascending: false });
+  const { data, error } = await readListRows((columns) => {
+    let query = client().from("student_tests").select(columns).eq("owner_id", ownerId);
+    if (!everything) query = query.eq("visibility", "public");
+    return query.order("created_at", { ascending: false });
+  });
   if (error) throw testsError("load their tests", error);
-  return summarise((data ?? []).map(toTest));
+  return summarise(data);
 }
 
-/** The tests published for everyone, newest first. */
-export async function listPublicTests(limit = 50): Promise<StudentTestSummary[]> {
-  const { data, error } = await client()
-    .from("student_tests")
-    .select(COLUMNS)
-    .eq("visibility", "public")
-    .order("created_at", { ascending: false })
-    .limit(limit);
+/**
+ * The tests published for everyone, newest first, `limit` at a time. `next` is
+ * the row to go on from, or null at the end. It counts the rows of the
+ * database, not the tests shown: one whose author cannot be shown is left out
+ * after they are read.
+ */
+export async function listPublicTests(
+  from = 0,
+  limit = 50
+): Promise<{ tests: StudentTestSummary[]; next: number | null }> {
+  // One more than is shown, which says whether there are more.
+  const { data, error } = await readListRows((columns) =>
+    client()
+      .from("student_tests")
+      .select(columns)
+      .eq("visibility", "public")
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, from + limit)
+  );
   if (error) throw testsError("load the published tests", error);
-  return summarise((data ?? []).map(toTest));
+  return { tests: await summarise(data.slice(0, limit)), next: data.length > limit ? from + limit : null };
 }
 
 export async function countOwnTests(ownerId: string): Promise<number> {
@@ -140,26 +208,33 @@ export async function countOwnTests(ownerId: string): Promise<number> {
   return count ?? 0;
 }
 
-export async function createTest(ownerId: string, draft: StudentTestDraft): Promise<StudentTest> {
+/** Saves a new test, under the `id` the page gave it if it did. Null when there is a test with that id already. */
+export async function createTest(ownerId: string, draft: StudentTestDraft, id?: string): Promise<StudentTest | null> {
   const { data, error } = await client()
     .from("student_tests")
-    .insert({ owner_id: ownerId, ...toRow(draft) })
+    .insert({ ...(id ? { id } : {}), owner_id: ownerId, ...toRow(draft) })
     .select(COLUMNS)
     .single();
+  if (id && error?.code === "23505") return null;
   if (error) throw testsError("save the test", error);
   return toTest(data);
 }
 
-/** Null when the owner has no test with that id (never theirs, or deleted). */
-export async function updateTest(ownerId: string, id: string, draft: StudentTestDraft): Promise<StudentTest | null> {
+/**
+ * Null when the owner has no test with that id (never theirs, or deleted), or
+ * when it is no longer the version of `lastSaved` (its updatedAt), if given:
+ * asked in the same statement that writes, so nothing can come in between.
+ */
+export async function updateTest(
+  ownerId: string,
+  id: string,
+  draft: StudentTestDraft,
+  lastSaved?: string
+): Promise<StudentTest | null> {
   if (!isUuid(id)) return null;
-  const { data, error } = await client()
-    .from("student_tests")
-    .update(toRow(draft))
-    .eq("id", id)
-    .eq("owner_id", ownerId)
-    .select(COLUMNS)
-    .maybeSingle();
+  let query = client().from("student_tests").update(toRow(draft)).eq("id", id).eq("owner_id", ownerId);
+  if (lastSaved) query = query.eq("updated_at", lastSaved);
+  const { data, error } = await query.select(COLUMNS).maybeSingle();
   if (error) throw testsError("save the test", error);
   return data ? toTest(data) : null;
 }
@@ -190,12 +265,12 @@ export async function setVisibility(id: string, visibility: TestVisibility): Pro
 }
 
 /** Titles and visibility of these tests, for the reports list. */
-export async function testsById(ids: string[]): Promise<Map<string, StudentTest>> {
-  const found = new Map<string, StudentTest>();
+export async function testsById(ids: string[]): Promise<Map<string, Pick<StudentTest, "id" | "title" | "visibility">>> {
+  const found = new Map<string, Pick<StudentTest, "id" | "title" | "visibility">>();
   const valid = ids.filter(isUuid);
   if (valid.length === 0 || !supabaseAdmin) return found;
-  const { data, error } = await client().from("student_tests").select(COLUMNS).in("id", valid);
+  const { data, error } = await client().from("student_tests").select("id, title, visibility").in("id", valid);
   if (error) throw testsError("load the reported tests", error);
-  for (const row of data ?? []) found.set(row.id as string, toTest(row));
+  for (const { id, title, visibility } of data ?? []) found.set(id, { id, title, visibility });
   return found;
 }

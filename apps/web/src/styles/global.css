@@ -283,6 +283,14 @@ code {
   gap: 24px;
 }
 
+/* A button standing alone in the column is as wide as its words, except on a phone. */
+@media (min-width: 641px) {
+  .stack > .primary-button,
+  .stack > .ghost-button {
+    align-self: flex-start;
+  }
+}
+
 .stack.narrow {
   max-width: 460px;
   margin: 0 auto;
@@ -767,9 +775,14 @@ button:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px;
-  align-items: end;
+  align-items: start;
   border-top: 1px solid var(--border);
   padding-top: 14px;
+}
+
+/* The "No timer" tick stays level with the boxes. */
+.custom-settings .checkbox-row {
+  align-self: end;
 }
 
 .summary-panel {
@@ -906,10 +919,19 @@ button:focus-visible {
 
 .question-image {
   display: block;
+  /* Black lines on a see-through drawing stay readable in the dark theme. */
+  background: #fff;
+  padding: 8px;
   max-width: 100%;
   border-radius: 8px;
   border: 1px solid var(--border);
   margin-bottom: 18px;
+}
+
+/* During a test the picture's place is kept while it loads, so the options do
+   not move down under a finger that is about to choose one. */
+.question-image-box {
+  min-height: 238px;
 }
 
 .option-list {
@@ -1056,7 +1078,7 @@ button:focus-visible {
 .comparison {
   margin-top: 8px !important;
   font-weight: 600;
-  color: var(--text) !important;
+  color: var(--text);
 }
 
 .comparison.best {
@@ -1181,13 +1203,15 @@ button:focus-visible {
 .review-answers {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  /* Room between two answers that are both fractions. */
+  gap: 12px;
   margin-bottom: 8px;
 }
 
 .review-answers p {
   margin: 0;
   display: flex;
+  align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
   font-size: 0.92rem;
@@ -1210,6 +1234,8 @@ button:focus-visible {
 
 .review-explanation {
   margin: 0;
+  /* Steps typed on lines of their own stay on them. */
+  white-space: pre-line;
   background: var(--surface-alt);
   border-radius: 8px;
   padding: 10px 12px;
@@ -1435,6 +1461,8 @@ button:focus-visible {
 }
 
 .image-preview img {
+  background: #fff;
+  padding: 6px;
   max-width: 260px;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -1737,14 +1765,9 @@ button:focus-visible {
    * something in the way: a focused answer could stop under the Previous/Next
    * bar (41px of a 56px option on a 320px phone) or, on the way back up,
    * under the timer bar. Padding at the top of the page keeps focus clear of
-   * the timer bar, which has nothing in it to focus, and the question that
-   * Next and Previous scroll to as well.
-   */
-  html:has(.exam-bar) {
-    scroll-padding-top: 72px;
-  }
-
-  /*
+   * the timer bar, and the question that Next and Previous scroll to as well
+   * (scroll-padding-top in redesign.css).
+   *
    * The bottom is cleared from the other side, with a margin under each
    * control above the Previous/Next bar. As padding on the page it also took
    * in the bar's own buttons, and tabbing to one scrolled the whole page to
@@ -1801,6 +1824,15 @@ button:focus-visible {
 
   .attempt-meta {
     font-size: 0.85rem;
+  }
+
+  /* The date takes a line of its own, without the dot in front of it. */
+  .attempt-meta .attempt-date {
+    flex-basis: 100%;
+  }
+
+  .attempt-meta .attempt-date::before {
+    content: none;
   }
 
   /* ------------------------------------------------------------- builder */
@@ -1885,6 +1917,8 @@ button:focus-visible {
 
 @media (forced-colors: active) {
   .chip.selected,
+  .friends-tab.active,
+  .tab.selected,
   .difficulty-card.selected,
   .segmented button.selected,
   .palette-dot.answered,

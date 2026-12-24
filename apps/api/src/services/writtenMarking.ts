@@ -2,11 +2,14 @@ import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
+import type { ExamPassage } from "@grade9/shared";
 import { subjectName, topicName } from "@grade9/shared";
 import { env } from "../lib/env";
 import type { AttemptQuestion } from "../repositories/attemptRepository";
-import { OpenAiError, openAiFromEnv, strictObject, type OpenAiClient, type OpenAiPart } from "./openai";
-import { aiProvider } from "./aiClient";
+import { OpenAiError, fenced, strictObject, type OpenAiClient, type OpenAiPart } from "./openai";
+import { aiClientFromEnv, aiModel, aiProvider } from "./aiClient";
+import { parseModelJson } from "./aiJson";
+import { GEMINI_MODEL } from "./gemini";
 import { originOf } from "./pictureLinks";
 import { isPublicAddress } from "./publicAddress";
 
@@ -24,7 +27,8 @@ import { isPublicAddress } from "./publicAddress";
  * out of the score instead of counting it wrong.
  */
 
-export const WRITTEN_MARKING_MODEL = "gemini-3.8-flash";
+/** The Gemini model that marks, unless GEMINI_MODEL names another: the one that explains, so one setting covers both. */
+export const WRITTEN_MARKING_MODEL = GEMINI_MODEL;
 
 export type WrittenMark =
   | { status: "marked"; score: number; feedback: string }
@@ -60,42 +64,6 @@ export interface MarkerClient {
   generateContent(model: string, request: GeminiRequest): Promise<GeminiResponse>;
   /** A question's picture as Gemini takes it: the bytes, not a link. */
   loadImage(url: string): Promise<{ mimeType: string; data: string }>;
-}
-
-const ATTEMPT_TIMEOUT_MS = 60_000;
-const RETRIES = 2;
-
-function geminiClient(apiKey: string, baseUrl: string): MarkerClient {
-  return {
-    async generateContent(model, request) {
-      const url = `${baseUrl.replace(/\/$/, "")}/v1beta/models/${model}:generateContent`;
-      // Two retries for 429s, 5xx and dropped connections; each attempt gets a
-      // minute, so a submission is never held for more than about three.
-      for (let attempt = 0; ; attempt += 1) {
-        try {
-          const response = await fetch(url, {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-            body: JSON.stringify(request),
-            signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS)
-          });
-          if (response.ok) return (await response.json()) as GeminiResponse;
-
-          const retryable = response.status === 429 || response.status >= 500;
-          if (!retryable || attempt >= RETRIES) {
-            throw new GeminiError(response.status, (await response.text()).slice(0, 500));
-          }
-        } catch (error) {
-          if (error instanceof GeminiError || attempt >= RETRIES) throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
-      }
-    },
-
-    async loadImage(url) {
-      return loadQuestionImage(url);
-    }
-  };
 }
 
 /** The largest picture fetched for the marker. A bigger one is abandoned part way, not read to the end. */
@@ -210,7 +178,18 @@ export function publicOnlyLookup(resolve: HostResolver): LookupFunction {
   };
 }
 
-/** Fetches a picture: a 2xx reply with an image type, of at most 5 MB, with no redirect followed. */
+/**
+ * The kinds of picture both AI services take. An SVG or a GIF shows well in a
+ * browser, but sending one had the whole request refused.
+ */
+const PICTURE_TYPES: Record<string, string> = {
+  "image/png": "image/png",
+  "image/jpeg": "image/jpeg",
+  "image/jpg": "image/jpeg",
+  "image/webp": "image/webp"
+};
+
+/** Fetches a picture: a 2xx reply of a type the AI takes, of at most 5 MB, with no redirect followed. */
 function downloadPicture(url: URL, lookup?: LookupFunction): Promise<{ mimeType: string; data: string }> {
   return new Promise((resolve, reject) => {
     const options: https.RequestOptions = {
@@ -221,7 +200,8 @@ function downloadPicture(url: URL, lookup?: LookupFunction): Promise<{ mimeType:
 
     const receive = (response: http.IncomingMessage) => {
       const status = response.statusCode ?? 0;
-      const mimeType = (response.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+      const sentType = (response.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+      const mimeType = PICTURE_TYPES[sentType];
       const stop = (message: string) => {
         request.destroy();
         reject(new Error(message));
@@ -229,8 +209,8 @@ function downloadPicture(url: URL, lookup?: LookupFunction): Promise<{ mimeType:
 
       // A redirect is refused like any other reply that is not the picture:
       // following it would take the request on to an address nobody checked.
-      if (status < 200 || status > 299 || !mimeType.startsWith("image/")) {
-        stop(`The question's picture could not be loaded (${status} ${mimeType}).`);
+      if (status < 200 || status > 299 || !mimeType) {
+        stop(`The question's picture could not be loaded (${status} ${sentType}). Only a PNG, JPEG or WebP is taken.`);
         return;
       }
       if (Number(response.headers["content-length"] ?? 0) > MAX_PICTURE_BYTES) {
@@ -261,10 +241,12 @@ function downloadPicture(url: URL, lookup?: LookupFunction): Promise<{ mimeType:
 }
 
 /**
- * ChatGPT as the marker, taking and giving the same shapes as Gemini, so the
- * prompt, the checks on the score and the reasons for leaving an answer
- * unmarked are the same whichever one marks. The model is the one in .env,
- * not Gemini's.
+ * The app's AI service as the marker, ChatGPT or Gemini, taking and giving
+ * Gemini's shapes, so the prompt, the checks on the score and the reasons for
+ * leaving an answer unmarked are the same whichever one marks. The model and
+ * the patience with a busy service are the client's own: with a short retry of
+ * its own, the marker gave up on a Gemini that was busy for two seconds, and
+ * the answer stayed unmarked for good.
  */
 export function openAiMarker(openai: OpenAiClient): MarkerClient {
   return {
@@ -310,11 +292,8 @@ export function openAiMarker(openai: OpenAiClient): MarkerClient {
 let defaultClient: MarkerClient | null = null;
 
 function clientFromEnv(): MarkerClient | null {
-  const openai = openAiFromEnv();
-  if (openai) return (defaultClient ??= openAiMarker(openai));
-  if (!env.geminiApiKey) return null;
-  defaultClient ??= geminiClient(env.geminiApiKey, env.geminiBaseUrl);
-  return defaultClient;
+  const ai = aiClientFromEnv();
+  return ai && (defaultClient ??= openAiMarker(ai));
 }
 
 /**
@@ -326,6 +305,7 @@ export const MARKER_SYSTEM_PROMPT = `You are an experienced, strict and fair Gra
 How you mark:
 - Mark only against the marking guide given with the question. Award a mark only where the answer does what the guide asks for. Do not add requirements the guide does not have, and do not give marks for anything the guide does not reward.
 - Accept any wording that shows the same understanding as the guide, in any language the task allows, unless the guide asks for exact terms. Grade 9 students write simply; judge what they show they know, not how polished it sounds.
+- If the question is about a reading text, the text is given between <reading_text> tags. Check what the answer says about the text against it: a claim the text does not support earns nothing.
 - Apply the task's own requirements, such as a minimum number of words, the required form, or using words from the text. An answer that ignores them loses the marks the guide attaches to them.
 - Length, effort and politeness earn nothing on their own. A long answer that misses the point scores as low as a short one.
 - An answer that is blank, off-topic, copies the question back, or is not a genuine attempt scores 0.
@@ -338,6 +318,7 @@ Your feedback goes straight to the student:
 - Write it in the language the question is written in.
 - Two to four short sentences, speaking to the student as "you": what earned marks, what was missing or wrong, and one concrete thing to do to improve.
 - Be honest and encouraging, as a good teacher would be with a 15-year-old. Never be sarcastic or harsh.
+- Plain text only. No Markdown, no LaTeX. Write maths the way the paper does: 3/4, x², √(a+b), 5 · 2, ≤.
 - Make sure the feedback agrees with the score you give.`;
 
 /** What the marker must reply with, as JSON Schema for Gemini's structured output. */
@@ -351,23 +332,22 @@ export const MARK_SCHEMA = {
   propertyOrdering: ["score", "feedback"]
 };
 
-function questionText(question: AttemptQuestion, answer: string): string {
+/** A question's reading text, or "missing" when it has one that could not be read. */
+export type MarkingPassage = ExamPassage | "missing";
+
+function questionText(question: AttemptQuestion, answer: string, passage: ExamPassage | null): string {
   return [
     `Subject: ${subjectName(question.subjectId)}`,
     `Topic: ${topicName(question.subjectId, question.topicId)}`,
     `Maximum marks: ${question.marks}`,
     "",
-    "<question>",
-    question.prompt,
-    "</question>",
+    passage ? fenced("reading_text", `${passage.title}\n\n${passage.body}`) : "",
     "",
-    "<marking_guide>",
-    question.correctAnswer,
-    "</marking_guide>",
+    fenced("question", question.prompt),
     "",
-    "<student_answer>",
-    answer,
-    "</student_answer>",
+    fenced("marking_guide", question.correctAnswer),
+    "",
+    fenced("student_answer", answer),
     "",
     question.imageUrl ? "The picture above is part of the question." : "",
     `Mark this answer out of ${question.marks}.`
@@ -376,8 +356,13 @@ function questionText(question: AttemptQuestion, answer: string): string {
     .join("\n");
 }
 
-async function userParts(question: AttemptQuestion, answer: string, client: MarkerClient): Promise<GeminiPart[]> {
-  const text = { text: questionText(question, answer) };
+async function userParts(
+  question: AttemptQuestion,
+  answer: string,
+  passage: ExamPassage | null,
+  client: MarkerClient
+): Promise<GeminiPart[]> {
+  const text = { text: questionText(question, answer, passage) };
   if (!question.imageUrl) return [text];
 
   // The picture comes first, as it does on the paper. A picture-story task
@@ -396,37 +381,50 @@ function replyText(response: GeminiResponse): string {
 }
 
 function parseMark(text: string): { score: number; feedback: string } | null {
-  try {
-    const value = JSON.parse(text) as { score?: unknown; feedback?: unknown };
-    if (typeof value.score !== "number" || !Number.isFinite(value.score)) return null;
-    if (typeof value.feedback !== "string") return null;
-    return { score: value.score, feedback: value.feedback };
-  } catch {
-    return null;
-  }
+  const value = parseModelJson(text) as { score?: unknown; feedback?: unknown } | null | undefined;
+  // A score sent as text ("2") is still that score.
+  const score = typeof value?.score === "string" && /^\d+$/.test(value.score.trim()) ? Number(value.score) : value?.score;
+  if (typeof score !== "number" || !Number.isFinite(score)) return null;
+  if (typeof value?.feedback !== "string") return null;
+  return { score, feedback: value.feedback };
 }
 
 /** Marks one written answer. Never throws: a failure comes back as unmarked. */
 export async function markWrittenAnswer(
   question: AttemptQuestion,
   answer: string,
-  client: MarkerClient | null = clientFromEnv()
+  client: MarkerClient | null = clientFromEnv(),
+  passage: MarkingPassage | null = null
 ): Promise<WrittenMark> {
   if (!client) return { status: "unmarked", reason: "AI marking is not configured." };
+  // An answer about a text cannot be judged without it: an invented one would
+  // read as well as a right one.
+  if (passage === "missing") {
+    console.error(`[marking] q${question.position} left unmarked: its reading text could not be read.`);
+    return { status: "unmarked", reason: "The question's reading text could not be read." };
+  }
 
   try {
-    const response = await client.generateContent(WRITTEN_MARKING_MODEL, {
+    const model = env.geminiModel ?? WRITTEN_MARKING_MODEL;
+    const request: GeminiRequest = {
       systemInstruction: { parts: [{ text: MARKER_SYSTEM_PROMPT }] },
-      contents: [{ role: "user", parts: await userParts(question, answer, client) }],
+      contents: [{ role: "user", parts: await userParts(question, answer, passage, client) }],
       // Thinking is on by default for this model, at medium: enough to read an
       // answer against a guide.
       generationConfig: { responseMimeType: "application/json", responseJsonSchema: MARK_SCHEMA }
-    });
+    };
+    let response = await client.generateContent(model, request);
+    // A whole reply that is not a mark is asked for once more. An empty one is
+    // not: the client has asked again already, or the marker declined.
+    if (response.candidates?.[0]?.finishReason === "STOP" && replyText(response) && !parseMark(replyText(response))) {
+      console.warn(`[marking] q${question.position}: the reply was not a mark, asking once more.`);
+      response = await client.generateContent(model, request);
+    }
 
     const usage = response.usageMetadata ?? {};
     const outTokens = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
     console.log(
-      `[marking] ${response.modelVersion ?? WRITTEN_MARKING_MODEL} q${question.position}: ${usage.promptTokenCount ?? 0} in, ${outTokens} out`
+      `[marking] ${response.modelVersion ?? model} q${question.position}: ${usage.promptTokenCount ?? 0} in, ${outTokens} out`
     );
 
     // Anything but a normal finish (a safety block, recitation and the like)
@@ -475,7 +473,9 @@ export async function markWrittenAnswer(
 export async function markWrittenAnswers(
   questions: AttemptQuestion[],
   answers: Map<number, string>,
-  client: MarkerClient | null = clientFromEnv()
+  client: MarkerClient | null = clientFromEnv(),
+  /** The reading text of each question that has one, by position. */
+  passages: Map<number, MarkingPassage> = new Map()
 ): Promise<Map<number, WrittenMark>> {
   const written = questions.filter((question) => question.type === "open-ended");
 
@@ -485,7 +485,7 @@ export async function markWrittenAnswers(
       if (answer.trim().length === 0) {
         return [question.position, { status: "marked", score: 0, feedback: "" }];
       }
-      return [question.position, await markWrittenAnswer(question, answer, client)];
+      return [question.position, await markWrittenAnswer(question, answer, client, passages.get(question.position) ?? null)];
     })
   );
 
@@ -494,7 +494,7 @@ export async function markWrittenAnswers(
 
 export interface MarkingCheck {
   provider: "openai" | "gemini" | null;
-  /** The model asked: OPENAI_MODEL for ChatGPT, the fixed Gemini model otherwise. */
+  /** The model asked, which is the one every AI feature uses (see aiModel). */
   model: string | null;
   ok: boolean;
   /** The sample's score out of 2 and the marker's feedback, when it marked it. */
@@ -534,7 +534,7 @@ const SAMPLE_ANSWER = "2x = 11 - 3 = 8, so x = 4";
 /** Marks the sample answer with whatever key the API has, and says how it went. */
 export async function checkWrittenMarking(client: MarkerClient | null = clientFromEnv()): Promise<MarkingCheck> {
   const provider = aiProvider();
-  const model = provider === "openai" ? env.openaiModel : provider === "gemini" ? WRITTEN_MARKING_MODEL : null;
+  const model = aiModel();
   const started = Date.now();
   const mark = await markWrittenAnswer(SAMPLE_QUESTION, SAMPLE_ANSWER, client);
   const ms = Date.now() - started;

@@ -1,8 +1,8 @@
 import type {
   Difficulty,
-  Passage,
   PassageDraft,
   QuestionDraft,
+  QuestionStatus,
   QuestionTranslation,
   QuestionTranslations,
   QuestionType
@@ -11,6 +11,7 @@ import {
   encodeAnswerSet,
   markLimits,
   paperYearLimits,
+  hasOptions,
   passageLimits,
   repeatedOption,
   subjects,
@@ -19,6 +20,7 @@ import {
 } from "@grade9/shared";
 import { checkPictureLink, httpsPicturesOnly, quotedLink, type PictureLinkRules } from "./pictureLinks";
 import { languageNames, translationProblems } from "./questionTranslations";
+import { isTemplateExample } from "./templateExamples";
 
 /**
  * Imports questions pasted straight out of a spreadsheet.
@@ -46,6 +48,8 @@ export interface ImportResult {
   rows: ImportedRow[];
   /** The passages the question rows carry the text of, to save before the questions that point at them. */
   passages: ImportedPassage[];
+  /** Rows that still are the template's own examples, left out of the bank. */
+  exampleRows: number[];
   /**
    * Set when the one problem is the header row itself: a column missing, or
    * no question rows under it. No row of questions was left out then, so the
@@ -361,6 +365,21 @@ function mapHeaders(headerRow: string[]): Record<string, number> {
     }
   });
 
+  // A column called just "Passage" is the id of the text while it is the only
+  // passage column there is. Beside an id or a title column it is the text.
+  const headers = headerRow.map(normalizeHeader);
+  const passageColumn = headers.indexOf("passage");
+  if (passageColumn >= 0 && mapping.passageBody === undefined) {
+    const idColumn = headers.findIndex(
+      (header) => header !== "passage" && headerAliases.passageRef.includes(header)
+    );
+    if (idColumn >= 0 || mapping.passageTitle !== undefined) {
+      mapping.passageBody = passageColumn;
+      if (idColumn >= 0) mapping.passageRef = idColumn;
+      else delete mapping.passageRef;
+    }
+  }
+
   // A sheet that only has "Question (English)" and "Question (Russian)" has no
   // plain question column. The bank's own text is English, so the English
   // columns are the question and the Russian ones its translation. Without this
@@ -389,14 +408,18 @@ const subjectAliases: Record<string, string[]> = {
   azerbaijani: ["azerbaijani", "azerbaijani language", "азербайджанский язык", "azərbaycan dili"]
 };
 
-/** The known subject id a cell means, matched without regard to case, or null. */
+/**
+ * The known subject id a cell means, or null. Folded (see fold), so capitals
+ * do not matter: lowercasing "RİYAZİYYAT" on its own leaves a loose dot on
+ * each i, and the row was refused.
+ */
 function resolveSubject(value: string): string | null {
-  const typed = value.trim().toLowerCase().replace(/\s+/g, " ");
+  const typed = fold(value);
   const match = subjects.find(
     (subject) =>
       subject.id === typed ||
-      subject.name.toLowerCase() === typed ||
-      subjectAliases[subject.id]?.includes(typed)
+      fold(subject.name) === typed ||
+      subjectAliases[subject.id]?.some((alias) => fold(alias) === typed)
   );
   return match?.id ?? null;
 }
@@ -426,48 +449,46 @@ function isWholeNumberWithin(value: number, limits: { min: number; max: number }
  */
 type OptionsHint = "open-ended" | "short-answer" | "choices" | null;
 
-function parseType(value: string, optionCount: number, hint: OptionsHint = null): QuestionType {
-  const normalized = value.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  // Tick every right option. Written several ways in a sheet.
-  if (
-    normalized === "multiple-select" ||
-    normalized === "multi-select" ||
-    normalized === "multi" ||
-    normalized === "select-all" ||
-    normalized === "select-all-that-apply" ||
-    normalized === "multiple-answers" ||
-    normalized === "multiple-answer" ||
-    normalized === "checkbox"
-  ) {
-    return "multiple-select";
-  }
-  if (normalized === "short-answer" || normalized === "short" || normalized === "text") {
-    return "short-answer";
-  }
-  if (normalized === "multiple-choice" || normalized === "mcq" || normalized === "multiple") {
-    return "multiple-choice";
-  }
+/** Every way a sheet names a kind of question, written as kindOf writes the cell. */
+const kindNames: Record<QuestionType, string[]> = {
+  // Tick every right option.
+  "multiple-select": [
+    "multiple-select", "multi-select", "multi", "select-all", "select-all-that-apply",
+    "multiple-answers", "multiple-answer", "checkbox"
+  ],
+  "short-answer": ["short-answer", "short", "text", "краткий-ответ", "короткий-ответ", "qısa-cavab"],
+  "multiple-choice": ["multiple-choice", "mcq", "multiple"],
   // Written answers marked by the AI marker; the answer column holds the
   // marking guide.
-  if (
-    normalized === "open-ended" ||
-    normalized === "open" ||
-    normalized === "written" ||
-    normalized === "essay" ||
-    normalized === "open-response" ||
-    normalized === "written-answer" ||
-    normalized === "written-response"
-  ) {
-    return "open-ended";
-  }
-  // Blank type column: infer from whether options were supplied.
-  if (optionCount >= 2) return "multiple-choice";
-  if (hint === "open-ended") return "open-ended";
-  if (hint === "short-answer") return "short-answer";
-  // The sheet lists choices, but not in a way the options columns could take
-  // ("1) as 2) if"): still a choice question, just not a finished one.
-  if (hint === "choices") return "multiple-choice";
-  return "short-answer";
+  "open-ended": [
+    "open-ended", "open", "open-response", "open-answer", "open-question", "written", "written-answer",
+    "written-response", "essay", "открытый-ответ", "открытый-вопрос", "развернутый-ответ", "письменный-ответ",
+    "açıq-cavab", "açıq-sual", "yazılı-cavab", "yazılı-açıq-cavab"
+  ]
+};
+
+/** The kind of question a cell names, or null when it is blank or names none. */
+function kindOf(value: string): QuestionType | null {
+  const named = fold(value).replace(/[\s_-]+/g, "-");
+  const found = Object.entries(kindNames).find(([, names]) => names.map(fold).includes(named));
+  return found ? (found[0] as QuestionType) : null;
+}
+
+/** A capital option letter on its own ("C", "(C)", "C."), typed on either keyboard. */
+const bareLetter = /^\(?[A-EАВСЕ]\)?[.)]?$/;
+
+/**
+ * Whether an answer reads like the marking guide of a written question rather
+ * than something a student could type: eight words or more, or four with words
+ * about marks among them.
+ */
+function readsLikeGuide(answer: string): boolean {
+  const words = answer.match(/\p{L}{2,}/gu)?.length ?? 0;
+  return (
+    words >= 8 ||
+    (words >= 4 &&
+      /\b(full|one|two|three|\d+) (marks?|points?)\b|marking guide|mark scheme|(^|[^\p{L}])(балл|bal([^\p{L}]|$))/iu.test(answer))
+  );
 }
 
 /**
@@ -491,16 +512,30 @@ export function resolveCorrectAnswer(raw: string, options: string[]): string | n
   const exact = filled.find((option) => option === value);
   if (exact) return exact;
 
-  const letterMatch = /^\(?([a-eA-E])\)?[.)]?$/.exec(value);
-  if (letterMatch) {
-    const chosen = options[letterMatch[1].toUpperCase().charCodeAt(0) - 65] ?? "";
+  const named = (letter: string) => {
+    const chosen = options[letter.toUpperCase().charCodeAt(0) - 65] ?? "";
     return chosen.length > 0 ? chosen : null;
-  }
+  };
+  const letterMatch = /^\(?([a-eA-E])\)?[.)]?$/.exec(value);
+  if (letterMatch) return named(letterMatch[1]);
 
   const caseInsensitive = filled.find(
     (option) => option.trim().toLowerCase() === value.toLowerCase()
   );
-  return caseInsensitive ?? null;
+  if (caseInsensitive) return caseInsensitive;
+
+  // Last, so that it never wins over an option that reads the same ("а", "с").
+  const russian = /^\(?([АСЕасе])\)?[.)]?$/.exec(value);
+  return russian ? named(latinLetters(russian[1])) : null;
+}
+
+/**
+ * The letters А, С and Е of a Russian keyboard as the Latin ones they look
+ * like. В is left alone: counted А, Б, В it is the third option, so taking it
+ * for B could put a wrong key into tests.
+ */
+function latinLetters(value: string): string {
+  return value.replace(/[Аа]/g, "A").replace(/[Сс]/g, "C").replace(/[Ее]/g, "E");
 }
 
 /**
@@ -611,29 +646,54 @@ function resolveTopic(rawTopic: string, subjectId: string): string {
   return topicIdFor(typed, known);
 }
 
-/** English month names, matched on their first three letters ("Apr" and "April"). */
-const monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** How each month begins, in English, Russian and Azerbaijani ("Apr", "April", "апреля", "aprel"). */
+const monthStarts = [
+  ["jan", "янв", "yan"],
+  ["feb", "фев", "fev"],
+  ["mar", "мар"],
+  ["apr", "апр"],
+  ["may", "май", "мая"],
+  ["jun", "июн", "iyn", "iyun"],
+  ["jul", "июл", "iyl", "iyul"],
+  ["aug", "авг", "avq"],
+  ["sep", "сен", "sen"],
+  ["oct", "окт", "okt"],
+  ["nov", "ноя", "noy"],
+  ["dec", "дек", "dek"]
+];
 
-/** A date as the workbook writes it, "05.04.2026" (or 2026-04-05, 5/4/2026, 12 April 2026). */
-function parseSheetDate(value: string): { iso: string; display: string; year: number } | null {
-  const text = value.trim();
+/**
+ * A date as the workbook writes it, "05.04.2026", or 2026-04-05, 5/4/2026,
+ * 05.04.26, 12 April 2026, 12-Apr-26, 12 апреля 2026. Day before month.
+ */
+export function parseSheetDate(value: string): { iso: string; display: string; year: number } | null {
+  // A time after the date, and the "г." after a Russian year, say nothing here.
+  const text = value
+    .trim()
+    .replace(/[T ]\d{1,2}:\d{2}(:\d{2})?.*$/, "")
+    .replace(/\s*(г|года|il)\.?$/i, "");
   let year: number;
   let month: number;
   let day: number;
 
-  const dotted = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(text);
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/.exec(text);
+  const dotted = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})$/.exec(text);
+  const iso = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/.exec(text);
   // "12 April 2026", as the 12 and 26 April workbook writes it.
-  const named = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/.exec(text);
-  const namedMonth = named ? monthNames.findIndex((name) => named[2].toLowerCase().startsWith(name)) : -1;
+  const named = /^(\d{1,2})[\s.-]+(\p{L}+)[\s.,-]+(\d{4}|\d{2})$/u.exec(text);
+  const namedMonth = named
+    ? monthStarts.findIndex((starts) =>
+        starts.some((start) => named[2].toLowerCase().replace(/\u0307/g, "").startsWith(start))
+      )
+    : -1;
+  const fullYear = (written: string) => (written.length === 2 ? 2000 + Number(written) : Number(written));
   if (named && namedMonth >= 0) {
     day = Number(named[1]);
     month = namedMonth + 1;
-    year = Number(named[3]);
+    year = fullYear(named[3]);
   } else if (dotted) {
     day = Number(dotted[1]);
     month = Number(dotted[2]);
-    year = Number(dotted[3]);
+    year = fullYear(dotted[3]);
   } else if (iso) {
     year = Number(iso[1]);
     month = Number(iso[2]);
@@ -647,20 +707,58 @@ function parseSheetDate(value: string): { iso: string; display: string; year: nu
   return { iso: `${year}-${two(month)}-${two(day)}`, display: `${two(day)}.${two(month)}.${year}`, year };
 }
 
-/** The question number from a Q# cell; Excel writes 37 as "37.0". */
+/** The question number from a Q# cell: "37", "Q37", "№ 37", "37." and Excel's "37.0". */
 function parseQuestionNumber(value: string): number | null {
-  const match = /^(\d+)(?:[.,]0+)?$/.exec(value.trim());
+  const match = /^(?:(?:q|no|n|№|#|question|sual|вопрос)\s*[.:#№]?\s*)?(\d+)(?:[.,]0+)?\s*[.)]?$/i.exec(value.trim());
   return match ? Number(match[1]) : null;
 }
 
-const slugOf = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+/**
+ * A sector or variant as it stands in a question's key. Every letter is kept,
+ * whatever its alphabet: dropping the Russian ones left variants А and Б with
+ * no key, or with one key between them.
+ */
+export const slugOf = (value: string) =>
+  value.trim().toLowerCase().replace(/\u0307/g, "").replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The key's letters as they were kept until December 2026: the Latin ones only. */
+const latinSlugOf = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** A variant or sector for comparing only: "С" typed on a Russian keyboard is the "C" it looks like. */
+export const lookAlike = (value: string) =>
+  slugOf(value).replace(/а/g, "a").replace(/в/g, "b").replace(/с/g, "c").replace(/е/g, "e");
+
+/** A passage's title as it stands in the id made from it. */
+export const titleSlug = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[“”"«»'’]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+
+const monthWords = monthStarts.flat().join("|");
+const excelDate = new RegExp(
+  `^(\\d{1,2}[-. ](${monthWords})\\.?|(${monthWords})[-. ]\\d{1,2}|\\d{1,2}[./]\\d{1,2}[./]\\d{4})$`,
+  "i"
+);
+/** Only times a ratio typed as 1:3 is not written like: a leading nought, or seconds. */
+const excelTime = /^(0\d:\d\d|\d{1,2}:0\d|\d{1,2}:\d\d:\d\d)$/;
+
+/**
+ * The first of these that reads like the date or time Excel makes of a
+ * fraction or a ratio: 1/5 becomes "01-May" and 1:3 "01:03". Or null.
+ */
+export function excelTurned(values: readonly string[]): string | null {
+  return values.find((value) => excelDate.test(value.trim()) || excelTime.test(value.trim())) ?? null;
+}
 
 /**
  * "A, D", "A;D" and "AD" all mean options A and D. Null when the cell is not a
  * list of letters at all, or names a letter twice.
  */
 function parseAnswerLetters(raw: string): string[] | null {
-  const compact = raw.toUpperCase().replace(/[\s,;/&+.()]/g, "");
+  const compact = latinLetters(raw.toUpperCase()).replace(/[\s,;/&+.()]/g, "");
   if (!/^[A-E]+$/.test(compact)) return null;
   const letters = compact.split("");
   return new Set(letters).size === letters.length ? letters : null;
@@ -678,29 +776,156 @@ function parseLetteredOptions(text: string): string[] | null {
 
   const options: string[] = [];
   for (const [index, line] of lines.entries()) {
-    const match = /^\(?([A-Ea-e])[).]\s*(.+)$/.exec(line);
-    if (!match || match[1].toUpperCase().charCodeAt(0) - 65 !== index) return null;
+    // Typed on a Russian keyboard the letters look the same. Here В can only
+    // be B, because it has to be the second line.
+    const match = /^\(?([A-Ea-eАВСЕавсе])[).]\s*(.+)$/.exec(line);
+    if (!match || latinLetters(match[1].toUpperCase()).replace("В", "B").charCodeAt(0) - 65 !== index) return null;
     options.push(match[2].trim());
   }
   return options;
 }
 
-/** A Subtopic cell that names the kind of question rather than a subtopic. */
-const subtopicTypeWords = /^\s*(multiple[\s-]choice|multiple[\s-]answers?|short[\s-]answer|open[\s-](response|ended|answer)|written[\s-](answer|response))\s*$/i;
+/** A Subtopic cell, folded (see fold), that names the kind of question rather than a subtopic. */
+const subtopicTypeWords =
+  /^\s*(multiple[\s-]choice|multiple[\s-]answers?|short[\s-]answer|open[\s-](response|ended|answer|question)|written[\s-](answer|response)|открытый[\s-](ответ|вопрос)|развернутый[\s-]ответ|письменный[\s-]ответ|(yazili[\s-])?aciq[\s-](cavab|sual)|yazili[\s-]cavab)\s*$/;
 
 /**
  * Whether a note in the Image column says the question comes with a picture
- * ("Original printed image", "See embedded scan crop", "diagram"), as opposed
- * to where its page was scanned ("Scans: 05.04.2026 · C · p. 5") or a maybe
- * ("Illustrations from the original XLSM (if present)").
+ * ("Original printed image", "Рис. 5", "ŞƏKİL", "yes"), as opposed to where its
+ * page was scanned ("Scans: 05.04.2026 · C · p. 5"), a maybe ("Illustrations
+ * from the original XLSM (if present)"), a no, or a page number.
+ *
+ * A note that is none of those counts as a promise. Taking it for "no picture"
+ * put questions about a drawing into tests without the drawing.
  */
 function picturePromised(note: string): boolean {
-  if (/if present|^scans?:/i.test(note.trim())) return false;
-  return /picture|image|scan crop|embedded|diagram|figure|drawing|chart|рисун|чертёж|чертеж|схем|şəkil|təsvir|cədvəl/i.test(note);
+  // Only the capital İ is swapped first: lowercasing the Azerbaijani way would
+  // turn "PICTURE" into "pıcture".
+  const text = note.trim().replace(/İ/g, "i").toLowerCase();
+  if (/if present|^scans?:/.test(text)) return false;
+  if (/^(no|none|not|without|нет|без|yox)([\s.,!]|$)|yox(dur)?\.?$|^n\s*\/\s*a$|^şəkilsiz/.test(text)) return false;
+  if (/picture|image|scan crop|embedded|diagram|figure|drawing|chart|рисун|чертёж|чертеж|схем|şəkil|təsvir|cədvəl/.test(text)) return true;
+  return !/^[\d\s.,;:–—-]*$|^(p|pp|page|pages|стр|страница|с|səh|səhifə)[.\s]*\d[\d\s.,–-]*$/.test(text);
 }
 
 /** Whether a correct-answer cell says the official key leaves this question out. */
 const keyNotPublished = (raw: string) => /не опубликован|нет ключа|not published|açıqlanmayıb/i.test(raw);
+
+/**
+ * A sign typed where an answer is still to come, or an error of the
+ * spreadsheet's own. A fixed list, and only for questions without options:
+ * "nothing but signs" would also take right answers such as ">".
+ */
+const noAnswerYet = (raw: string) =>
+  /^([-–—]+|\.+|…+|\?+|n\/a|#(ref|n\/a|value|div\/0|name|null|num|error|spill|calc)[!?]?)$/i.test(raw.trim());
+
+/** Something that keeps a question out of tests: the row's error without keepDrafts, the draft's reason with it. */
+export interface Problem {
+  error: string;
+  reason: string;
+}
+
+/**
+ * Whether an answer cell holds an answer at all, for a question that already
+ * has one: blank, "not published" and "-" leave the saved answer as it is.
+ */
+export function givesAnswer(rawAnswer: string, type: QuestionType): boolean {
+  return rawAnswer.length > 0 && !keyNotPublished(rawAnswer) && (hasOptions(type) || !noAnswerYet(rawAnswer));
+}
+
+/**
+ * The answer cell read against the question's options.
+ *
+ * `options` is the filled-in ones and `optionCells` the columns as they are in
+ * the sheet (see resolveCorrectAnswer). `ambiguous` marks the one problem that
+ * keeps a row out even as a draft.
+ */
+export function readAnswer(
+  rawAnswer: string,
+  question: { subjectId: string; type: QuestionType; options: string[]; optionCells: string[] }
+): { answer: string } | (Problem & { ambiguous?: true }) {
+  const { type, options } = question;
+  const cells = hasOptions(type) ? question.optionCells : [];
+  const noMatch = `Correct answer "${rawAnswer}" does not match any of the options.`;
+  const nothingYet = {
+    error: noMatch,
+    reason: type === "open-ended" ? "written answer has no marking guide yet" : "no correct answer in the key yet"
+  };
+
+  if (type !== "multiple-select" && isAmbiguousLetterAnswer(rawAnswer, cells)) {
+    const letter = rawAnswer.toUpperCase();
+    const error = `Correct answer "${rawAnswer}" could be option ${letter} or the option that reads "${rawAnswer}". Write the right option's letter in brackets instead, such as "(${letter})".`;
+    return { error, reason: error, ambiguous: true };
+  }
+
+  if (keyNotPublished(rawAnswer)) {
+    return {
+      error: `Correct answer "${rawAnswer}" says the key is not published, so there is no answer to save.`,
+      reason:
+        type === "open-ended"
+          ? "written answer has no marking guide: the official key does not publish one"
+          : "key not published: the official key does not give this answer"
+    };
+  }
+
+  if (!hasOptions(type)) {
+    if (rawAnswer.length === 0) return nothingYet;
+    if (noAnswerYet(rawAnswer)) return { ...nothingYet, error: `Correct answer "${rawAnswer}" is not an answer.` };
+    if (type === "short-answer" && question.subjectId === "math" && excelTurned([rawAnswer]) !== null) {
+      return excelProblem(rawAnswer);
+    }
+    return { answer: rawAnswer };
+  }
+
+  const russianB =
+    `the answer "${rawAnswer}" has the Russian letter В, which could mean option B or the third option; ` +
+    "type the letter on an English keyboard";
+
+  if (type === "multiple-select") {
+    const letters = parseAnswerLetters(rawAnswer);
+    const chosen = letters?.map((letter) => cells[letter.charCodeAt(0) - 65] ?? "") ?? [];
+    if (letters !== null && chosen.every((option) => option.length > 0)) {
+      return { answer: encodeAnswerSet(options, chosen) };
+    }
+    return {
+      error: noMatch,
+      reason:
+        rawAnswer.length === 0
+          ? "no correct answers ticked yet"
+          : /^[A-EАВСЕ\s,;/&+.()]+$/i.test(rawAnswer) && /в/i.test(rawAnswer)
+            ? russianB
+            : `the correct answers "${rawAnswer}" are not letters of options that exist (write them like A, D)`
+    };
+  }
+
+  const whole = resolveCorrectAnswer(rawAnswer, cells);
+  if (whole !== null) return { answer: whole };
+  // "C — sentence 4": the key's letter, then a note on why. Only a capital
+  // letter followed by a dash and more text counts, and only when the whole
+  // cell is not an option itself ("A - level exam").
+  const annotated = /^\(?([A-EАСЕ])\)?\s*[—–-]\s+\S/.exec(rawAnswer);
+  const letterOnly = annotated ? resolveCorrectAnswer(annotated[1], cells) : null;
+  if (letterOnly !== null) return { answer: letterOnly };
+
+  if (rawAnswer.length === 0) return nothingYet;
+  const letter = /^\(?([a-eA-EАСЕасе])\)?[.)]?$/.exec(rawAnswer);
+  if (letter) {
+    const name = latinLetters(letter[1]).toUpperCase();
+    return { error: noMatch, reason: `the key says ${name} but option ${name} is empty` };
+  }
+  if (/^\(?[Вв]\)?[.)]?$/.test(rawAnswer)) return { error: noMatch, reason: russianB };
+  if (/^\d+\.\d+$/.test(rawAnswer)) return { error: noMatch, reason: excelDecimal(rawAnswer) };
+  return { error: noMatch, reason: `the key "${rawAnswer}" does not match any option` };
+}
+
+/** Excel's own doing: an answer typed as 1,4 arrives as the number 1.4. */
+export const excelDecimal = (raw: string) => `Excel turned the answer ${raw.replace(".", ",")} into ${raw}; check the key`;
+
+/** The draft reason for a value that reads like a date or time in a maths row. */
+export function excelProblem(value: string): Problem {
+  const reason = `"${value}" looks like a fraction or ratio that Excel turned into a date or time; format the column as Text and type it again (a real date or time can be typed in the admin form)`;
+  return { error: `${reason}.`, reason };
+}
 
 /**
  * One row that came through the import, in the same order as `drafts`, with what
@@ -709,16 +934,65 @@ const keyNotPublished = (raw: string) => /не опубликован|нет к�
 export interface ImportedRow {
   row: number;
   /** `draft` when something is still missing: options, the key, the passage text. */
-  status: "ready" | "draft";
+  status: QuestionStatus;
   /** Why a row is a draft, in plain English, or null for a ready row. */
   reason: string | null;
   subtopic: string | null;
+  /** What the row's own cells hold, for joining it with the question in the bank it updates (see importPlan.ts). */
+  cells: SheetCells;
+  /** The paper the row says it comes from, as far as it does. */
+  paper: Paper;
+  /** The question's number on the paper, or null. */
+  number: number | null;
+  /** Keys an earlier version of the import, or the seed files, gave this same question. */
+  earlierRefs: string[];
+  /** Why the row has no key although it names its paper, or null. */
+  keyProblem: string | null;
+  /**
+   * What stops the row when unfinished rows are not kept, or null. Only the
+   * question in the bank it corrects can already have what it is missing.
+   */
+  problem: string | null;
   /** The question's paper and number ("dim-2026-04-05-az-c:q37"), or null when the sheet gives no date, variant and Q#. */
   externalRef: string | null;
   /** The sheet's id of the passage the question is about ("05-P1"), or null. */
   passageRef: string | null;
+  /** Ids an earlier version of the import, or a look-alike letter, gave the same text, when it is known by its title. */
+  earlierPassageRefs: string[];
   /** Where the question comes among the questions on that passage, counted from 1. */
   passageOrder: number | null;
+  /** True when the passage is known by its title, in a sheet with no Passage ID column. */
+  passageByTitle: boolean;
+  /** The row that carried the passage's text and was skipped, when no other row has the text. */
+  lostTextRow: number | null;
+}
+
+/** Which paper a row or a passage is from. Blank where the sheet does not say. */
+export interface Paper {
+  /** "2026-04-05" */
+  date: string;
+  sector: string;
+  variant: string;
+}
+
+/** The columns a row can leave blank without that meaning "none". */
+export type OptionalCell = "difficulty" | "marks" | "explanation" | "paperYear" | "source" | "subtopic";
+
+/** One row's cells, before anything is filled in for the ones left blank. */
+export interface SheetCells {
+  /** Whether the sheet says what kind of question it is, rather than that being worked out. */
+  typeGiven: boolean;
+  /** Set when the kind was guessed from the answer, which an admin has to confirm. */
+  guess: Problem | null;
+  /** The filled-in options, and the option columns with their blanks. */
+  options: string[];
+  optionCells: string[];
+  rawAnswer: string;
+  /** What the Image column says when it promises a picture without a link. */
+  pictureNote: string | null;
+  /** A text, or a title, that cannot be tied to a passage. */
+  textProblem: Problem | null;
+  filled: ReadonlySet<OptionalCell>;
 }
 
 /** A passage a question row carries the text of, to be created or updated by its sheet id. */
@@ -726,6 +1000,11 @@ export interface ImportedPassage {
   row: number;
   externalRef: string;
   draft: PassageDraft;
+  /** False when the sheet has no subject column and the subject is a guess. */
+  subjectGiven: boolean;
+  /** Which of these the sheet filled in; the rest of an existing passage stays as it is. */
+  given: { title: boolean; source: boolean; paperYear: boolean };
+  paper: Paper;
 }
 
 export interface ImportOptions {
@@ -735,6 +1014,12 @@ export interface ImportOptions {
    * import behaves as it always did unless the caller asks.
    */
   keepDrafts?: boolean;
+  /**
+   * The rows go through planImport next, which knows the bank. Without
+   * keepDrafts an unfinished row with a key is then left to it (see
+   * ImportedRow.problem), since its question may have the missing part already.
+   */
+  joinsBank?: boolean;
   /**
    * Which image_url values are links to a picture, as the admin form's own
    * save does (see pictureLinks.ts). Without it only https:// links are taken.
@@ -753,17 +1038,20 @@ export interface ImportOptions {
 export function importQuestionsFromCsv(csv: string, options: ImportOptions = {}): ImportResult {
   const pictureLinks = options.pictureLinks ?? httpsPicturesOnly;
   const keepDrafts = options.keepDrafts === true;
+  const joinsBank = options.joinsBank === true;
   const { rows, unterminatedRow } = readSheetRows(csv);
   const drafts: QuestionDraft[] = [];
   const draftRows: number[] = [];
   const imported: ImportedRow[] = [];
-  const passages: ImportedPassage[] = [];
+  let passages: ImportedPassage[] = [];
+  const exampleRows: number[] = [];
   const errors: ImportRowError[] = [];
   const done = (extra: Partial<ImportResult> = {}): ImportResult => ({
     drafts,
     draftRows,
     rows: imported,
     passages,
+    exampleRows,
     errors,
     ...extra
   });
@@ -818,11 +1106,114 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
 
   // The Q# of each row that is on a passage, to put the questions in order.
   const orderKeys: Array<number | null> = [];
-  const passageTexts = new Set<string>();
+  /** The first text of each passage in the sheet, and the rows whose text went with the row. */
+  const passageTexts = new Map<string, { row: number; text: string }>();
+  const lostTexts = new Map<string, number>();
 
   // Each row carries the number the spreadsheet shows beside it (see readSheetRows).
   dataRows.forEach(({ row: rowNumber, cells: row }) => {
     const prompt = cell(row, "prompt");
+    if (isTemplateExample(prompt, cell(row, "source"))) {
+      exampleRows.push(rowNumber);
+      return;
+    }
+
+    // Only the subjects the site has. Any other text used to be stored as a
+    // subject of its own, which put "Maths 1" and "Physics 1" chips beside the
+    // real ones in the test builder with no admin filter that could reach them.
+    const rawSubject = cell(row, "subjectId");
+    const subjectId = resolveSubject(rawSubject);
+
+    const rawDate = cell(row, "date");
+    const date = parseSheetDate(rawDate);
+    const rawNumber = cell(row, "number");
+    const number = parseQuestionNumber(rawNumber);
+    const sector = cell(row, "sector");
+    const variant = cell(row, "variant");
+    const paper: Paper = { date: date?.iso ?? "", sector, variant };
+
+    // Blank means the year is not known, unless the sheet gives the paper's
+    // date, which then says it. Held to the rule the admin form applies below.
+    const rawYear = cell(row, "paperYear");
+    const paperYear = rawYear.length === 0 ? (date?.year ?? null) : parseWholeNumber(rawYear);
+    const yearIsValid = paperYear === null || isWholeNumberWithin(paperYear, paperYearLimits);
+
+    // The passage the question is about. The first row of a passage that
+    // carries its text creates or updates it; the others only point at it.
+    // Read before the rest of the row, so a mistake in one cell of the row
+    // that carries the text does not take the text from all its questions.
+    //
+    // The one-table sheet has no passage id: it puts the title (and the text,
+    // on the first row or on every row) on each question about it. There the
+    // passage is known by its paper and title ("2026-04-05-az-c:bir-xatirə"),
+    // so the rows that share a title are one passage, and importing the sheet
+    // again updates it. Only when the sheet has no Passage ID column, so a
+    // sheet that has one keeps working exactly as before.
+    const passageTitleCell = cell(row, "passageTitle");
+    const body = cell(row, "passageBody");
+    const passageByTitle = mapping.passageRef === undefined;
+    const passageRefWith = (letters: (value: string) => string) =>
+      passageByTitle && passageTitleCell.length > 0
+        ? [date?.iso ?? "", letters(sector), letters(variant)].filter((part) => part.length > 0).join("-") +
+          (date || sector || variant ? ":" : "") +
+          titleSlug(passageTitleCell)
+        : null;
+    let passageRef = cell(row, "passageRef") || passageRefWith(slugOf) || null;
+    const earlierPassageRefs = [passageRefWith(latinSlugOf), passageRefWith(lookAlike)].flatMap((ref) =>
+      ref !== null && ref !== passageRef ? [ref] : []
+    );
+
+    // A text that cannot be tied to a passage used to be thrown away without a
+    // word, and the question went into tests without it.
+    let textProblem: string | null = null;
+    if (passageRef === null && body.length > 0) {
+      textProblem = passageByTitle
+        ? "this row has a text but no Passage Title or Passage ID"
+        : "this row has a text but no Passage ID";
+    } else if (passageRef === null && passageTitleCell.length > 0) {
+      textProblem = "this row has a Passage Title but no Passage ID";
+    } else if (passageRef !== null && body.length > 0) {
+      // The same text on every row is allowed, whatever its spaces and line breaks.
+      const text = squeezed(body);
+      const first = passageTexts.get(passageRef);
+      if (first && first.text !== text) {
+        textProblem = `row ${first.row} has a different text under the same ${passageByTitle ? "Passage Title" : "Passage ID"}`;
+        passageRef = null;
+      } else if (!first && subjectId === null) {
+        if (!lostTexts.has(passageRef)) lostTexts.set(passageRef, rowNumber);
+      } else if (!first && body.length > passageLimits.bodyMax) {
+        errors.push({
+          row: rowNumber,
+          message: `Passage ${passageRef} is longer than ${passageLimits.bodyMax} characters, so it was not saved.`
+        });
+      } else if (!first && subjectId !== null) {
+        passageTexts.set(passageRef, { row: rowNumber, text });
+        const source = cell(row, "source");
+        passages.push({
+          row: rowNumber,
+          externalRef: passageRef,
+          subjectGiven: true,
+          given: {
+            title: passageTitleCell.length > 0,
+            source: date !== null || source.length > 0,
+            paperYear: paperYear !== null && yearIsValid
+          },
+          paper,
+          draft: {
+            subjectId,
+            title: (passageTitleCell || passageRef).slice(0, passageLimits.titleMax),
+            body,
+            paperYear: yearIsValid ? paperYear : null,
+            source: date
+              ? [`DİM ${date.display}`, sector ? `${sector} sector` : "", variant ? `Variant ${variant}` : ""]
+                  .filter((part) => part.length > 0)
+                  .join(", ")
+              : source || null
+          }
+        });
+      }
+    }
+
     if (prompt.length === 0) {
       errors.push({ row: rowNumber, message: "Question text is empty." });
       return;
@@ -833,16 +1224,11 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
     // builder filters on both, so it sits in the bank unreachable and uncounted.
     // Saying so is the difference between a row that failed and a row that
     // vanished.
-    const rawSubject = cell(row, "subjectId");
     if (rawSubject.length === 0) {
       errors.push({ row: rowNumber, message: "Subject is empty." });
       return;
     }
 
-    // Only the subjects the site has. Any other text used to be stored as a
-    // subject of its own, which put "Maths 1" and "Physics 1" chips beside the
-    // real ones in the test builder with no admin filter that could reach them.
-    const subjectId = resolveSubject(rawSubject);
     if (subjectId === null) {
       errors.push({
         row: rowNumber,
@@ -867,14 +1253,18 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
       return;
     }
 
-    // What is still missing on this row, in words. Only ever filled when
-    // keepDrafts is on; otherwise the same problem is an error and the row stops.
+    // What is still missing on this row, in words. Without keepDrafts the same
+    // problem is an error and the row stops, unless its key can lead to a
+    // question in the bank that has the missing part (see planImport).
     const reasons: string[] = [];
-    const incomplete = (error: string, reason: string): boolean => {
-      if (!keepDrafts) {
+    let problem: string | null = null;
+    const mayBeInBank = joinsBank && date !== null && number !== null && slugOf(sector).length > 0 && slugOf(variant).length > 0;
+    const incomplete = ({ error, reason }: Problem): boolean => {
+      if (!keepDrafts && !mayBeInBank) {
         errors.push({ row: rowNumber, message: error });
         return true;
       }
+      if (!keepDrafts) problem ??= error;
       reasons.push(reason);
       return false;
     };
@@ -914,26 +1304,32 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
     // question in Subtopic instead ("Multiple choice", "Open response"). Read
     // there as the type, it is not kept as a subtopic, where it would only
     // repeat what the question's type already says.
-    const subtopicType = cell(row, "type").length === 0 && subtopicTypeWords.test(cell(row, "subtopic"));
-    const type = parseType(subtopicType ? cell(row, "subtopic") : cell(row, "type"), options.length, hint);
-    const choiceType = type === "multiple-choice" || type === "multiple-select";
+    const subtopicType = cell(row, "type").length === 0 && subtopicTypeWords.test(fold(cell(row, "subtopic")));
+    const named = kindOf(subtopicType ? cell(row, "subtopic") : cell(row, "type"));
+    const stated = named ?? (options.length < 2 && hint !== "choices" ? hint : null);
 
-    // A question that lists its choices (the type column says so, or the key is
-    // a letter) but has fewer than two of them cannot be answered yet.
-    let missingOptions = false;
-    if (choiceType && options.length < 2) {
-      if (
-        incomplete(
-          type === "multiple-select"
-            ? "Multiple select needs at least two options in option_a / option_b."
-            : "Multiple choice needs at least two options in option_a / option_b.",
-          "no options yet: the A to E columns are empty and the options could not be read from Answer Options (full)"
-        )
-      ) {
-        return;
-      }
-      missingOptions = true;
+    // No kind, and no options either: worked out from the answer. A letter on
+    // its own is the key of a choice question whose options were forgotten,
+    // and a marking guide belongs to a written question. Both are drafts, since
+    // as short answers they marked every student wrong. Everything else without
+    // options is a short answer, as it always was.
+    let type: QuestionType;
+    let guess: Problem | null = null;
+    if (stated !== null) {
+      type = stated;
+    } else if (options.length >= 2 || hint === "choices" || bareLetter.test(rawAnswer)) {
+      type = "multiple-choice";
+    } else if (options.length === 0 && readsLikeGuide(rawAnswer)) {
+      type = "open-ended";
+      guess = {
+        error: `Correct answer reads like a marking guide, but nothing says this is a written question. Write open-ended in the type column.`,
+        reason:
+          "the answer reads like a marking guide, but nothing says this is a written question: write open-ended in the Type column, or choose the kind in the admin form"
+      };
+    } else {
+      type = "short-answer";
     }
+    const choiceType = hasOptions(type);
 
     // Held to the same rule as the admin form: two options reading the same
     // would both be marked right, or both wrong.
@@ -943,70 +1339,34 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
       return;
     }
 
-    const answerOptions = choiceType ? optionCells : [];
-
-    if (type !== "multiple-select" && isAmbiguousLetterAnswer(rawAnswer, answerOptions)) {
-      const letter = rawAnswer.toUpperCase();
-      errors.push({
-        row: rowNumber,
-        message: `Correct answer "${rawAnswer}" could be option ${letter} or the option that reads "${rawAnswer}". Write the right option's letter in brackets instead, such as "(${letter})".`
-      });
-      return;
-    }
-
+    // A question that lists its choices (the type column says so, or the key is
+    // a letter) but has fewer than two of them cannot be answered yet.
     let correctAnswer = "";
-    if (!missingOptions) {
-      let answerError: string | null = null;
-      let answerReason = "";
-
-      if (keyNotPublished(rawAnswer)) {
-        answerError = `Correct answer "${rawAnswer}" says the key is not published, so there is no answer to save.`;
-        answerReason =
-          type === "open-ended"
-            ? "written answer has no marking guide: the official key does not publish one"
-            : "key not published: the official key does not give this answer";
-      } else if (type === "multiple-select") {
-        const letters = parseAnswerLetters(rawAnswer);
-        const chosen = letters?.map((letter) => optionCells[letter.charCodeAt(0) - 65] ?? "") ?? [];
-        if (letters === null || chosen.some((option) => option.length === 0)) {
-          answerError = `Correct answer "${rawAnswer}" does not match any of the options.`;
-          answerReason =
-            rawAnswer.length === 0
-              ? "no correct answers ticked yet"
-              : `the correct answers "${rawAnswer}" are not letters of options that exist (write them like A, D)`;
-        } else {
-          correctAnswer = encodeAnswerSet(options, chosen);
-        }
-      } else {
-        // "C — sentence 4": the key's letter, then a note on why. Only a capital
-        // letter followed by a dash and more text counts, so an answer that is
-        // itself text is never cut short.
-        const annotated = /^\(?([A-E])\)?\s*[—–-]\s+\S/.exec(rawAnswer);
-        const resolved = resolveCorrectAnswer(annotated ? annotated[1] : rawAnswer, answerOptions);
-        if (resolved !== null) {
-          correctAnswer = resolved;
-        } else {
-          answerError = `Correct answer "${rawAnswer}" does not match any of the options.`;
-          const letter = /^\(?([a-eA-E])\)?[.)]?$/.exec(rawAnswer);
-          if (rawAnswer.length === 0) {
-            answerReason =
-              type === "open-ended" ? "written answer has no marking guide yet" : "no correct answer in the key yet";
-          } else if (letter) {
-            answerReason = `the key says ${letter[1].toUpperCase()} but option ${letter[1].toUpperCase()} is empty`;
-          } else if (/^\d+\.\d+$/.test(rawAnswer)) {
-            answerReason = `Excel turned the answer ${rawAnswer.replace(".", ",")} into ${rawAnswer}; check the key`;
-          } else {
-            answerReason = `the key "${rawAnswer}" does not match any option`;
-          }
-        }
-      }
-
-      if (answerError !== null && incomplete(answerError, answerReason)) return;
-    } else if (/^\d+\.\d+$/.test(rawAnswer)) {
+    if (choiceType && options.length < 2) {
+      if (incomplete(noOptionsYet(type))) return;
       // Choices listed as 1) 2) 3) with a key of "1.4": Excel's doing, and said
       // so rather than only "no options".
-      reasons.push(`Excel turned the answer ${rawAnswer.replace(".", ",")} into ${rawAnswer}; check the key`);
+      if (/^\d+\.\d+$/.test(rawAnswer)) reasons.push(excelDecimal(rawAnswer));
+    } else {
+      const read = readAnswer(rawAnswer, { subjectId, type, options, optionCells });
+      if ("answer" in read) {
+        correctAnswer = read.answer;
+      } else if (read.ambiguous) {
+        errors.push({ row: rowNumber, message: read.error });
+        return;
+      } else if (incomplete(read)) {
+        return;
+      }
+      const turned = choiceType && subjectId === "math" ? excelTurned(options) : null;
+      if (turned !== null && incomplete(excelProblem(turned))) return;
+      if (guess !== null && incomplete(guess)) return;
     }
+
+    const unlinked: Problem | null =
+      textProblem === null
+        ? null
+        : { error: `${textProblem[0].toUpperCase()}${textProblem.slice(1)}, so the question would be shown without it.`, reason: textProblem };
+    if (unlinked !== null && incomplete(unlinked)) return;
 
     const rawDifficulty = cell(row, "difficulty");
     const difficulty = parseDifficulty(rawDifficulty);
@@ -1036,16 +1396,11 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
       return;
     }
 
-    // Blank means the year is not known, unless the sheet gives the paper's
-    // date, which then says it. Anything else is held to the rule the
-    // admin form and the API apply, like marks above: parseInt read "2024.5" as
-    // 2024 and "20 24" as 20, and a number too big for the column failed the
-    // whole import instead of this one row.
-    const date = parseSheetDate(cell(row, "date"));
-    const rawYear = cell(row, "paperYear");
-    const paperYear = rawYear.length === 0 ? (date?.year ?? null) : parseWholeNumber(rawYear);
-
-    if (paperYear !== null && !isWholeNumberWithin(paperYear, paperYearLimits)) {
+    // A year that is there is held to the rule the admin form and the API
+    // apply, like marks above: parseInt read "2024.5" as 2024 and "20 24" as
+    // 20, and a number too big for the column failed the whole import instead
+    // of this one row.
+    if (!yearIsValid) {
       errors.push({
         row: rowNumber,
         message: `Paper year "${rawYear}" is not a year between ${paperYearLimits.min} and ${paperYearLimits.max}.`
@@ -1071,16 +1426,17 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
     // it ("site.com/q5") was meant as an address, and is refused as one.
     const imageIsNote =
       imageCell.length > 0 &&
-      (/\s/.test(imageCell) || !/[./]/.test(imageCell)) &&
+      (/\s/.test(imageCell) || !/[./]/.test(imageCell) || /^n\/a$/i.test(imageCell)) &&
       !imageCell.includes("://") &&
       // "javascript:..." or "data:...", but not a note like "Scans: 05.04.2026".
       !/^[a-z][a-z0-9+.-]*:\S/i.test(imageCell) &&
       !/\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic)$/i.test(imageCell);
-    if (imageIsNote && picturePromised(imageCell)) {
-      const missing = incomplete(
-        `Image says "${imageCell}" but there is no link to the picture. Leave Image empty, import the question, and attach the picture in the admin form.`,
-        `needs its picture ("${imageCell}"): attach it in the admin form`
-      );
+    const pictureNote = imageIsNote && picturePromised(imageCell) ? imageCell : null;
+    if (pictureNote !== null) {
+      const missing = incomplete({
+        error: `Image says "${imageCell}" but there is no link to the picture. Leave Image empty, import the question, and attach the picture in the admin form.`,
+        reason: needsPicture(pictureNote)
+      });
       if (missing) return;
     }
     const rawImageUrl = imageIsNote ? "" : imageCell;
@@ -1155,9 +1511,6 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
     // Where the question comes from, in words and as a key. The key is what
     // lets the same sheet be imported again to fix a row: a row whose key is
     // already in the bank updates that question rather than adding a second.
-    const number = parseQuestionNumber(cell(row, "number"));
-    const sector = cell(row, "sector");
-    const variant = cell(row, "variant");
     let source = cell(row, "source") || null;
     if (date) {
       source = [
@@ -1169,72 +1522,60 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
         .filter((part) => part.length > 0)
         .join(", ");
     }
-    const externalRef =
-      date && number !== null && slugOf(sector).length > 0 && slugOf(variant).length > 0
-        ? `dim-${date.iso}-${slugOf(sector)}-${slugOf(variant)}:q${number}`
+    const keyed = (sectorPart: string, variantPart: string) =>
+      date && number !== null && sectorPart.length > 0 && variantPart.length > 0
+        ? `dim-${date.iso}-${sectorPart}-${variantPart}:q${number}`
         : null;
+    const externalRef = keyed(slugOf(sector), slugOf(variant));
+    // The seed files name the paper without its sector ("dim-2026-04-12-variant-a:q13").
+    const earlierRefs = [
+      keyed("variant", slugOf(variant)),
+      keyed("variant", lookAlike(variant)),
+      keyed(latinSlugOf(sector), latinSlugOf(variant))
+    ].flatMap((ref) => (ref !== null && ref !== externalRef ? [ref] : []));
 
-    // The passage the question is about. The first row of a passage that
-    // carries its text creates or updates it; the others only point at it.
-    //
-    // The one-table sheet has no passage id: it puts the title (and the text,
-    // on the first row or on every row) on each question about it. There the
-    // passage is known by its paper and title ("2026-04-05-az-c:bir-xatirə"),
-    // so the rows that share a title are one passage, and importing the sheet
-    // again updates it. Only when the sheet has no Passage ID column, so a
-    // sheet that has one keeps working exactly as before.
-    const passageTitleCell = cell(row, "passageTitle");
-    const derivedPassageRef =
-      mapping.passageRef === undefined && passageTitleCell.length > 0
-        ?[date?.iso ?? "", slugOf(sector), slugOf(variant)].filter((part) => part.length > 0).join("-") +
-          (date || sector || variant ? ":" : "") +
-          passageTitleCell
-            .toLowerCase()
-            .replace(/[“”"«»'’]/g, "")
-            .replace(/[^\p{L}\p{N}]+/gu, "-")
-            .replace(/^-+|-+$/g, "")
-            .slice(0, 80)
-        : null;
-    const passageRef = cell(row, "passageRef") || derivedPassageRef || null;
-    if (passageRef !== null && !passageTexts.has(passageRef)) {
-      const body = cell(row, "passageBody");
-      if (body.length > 0) {
-        if (body.length > passageLimits.bodyMax) {
-          errors.push({
-            row: rowNumber,
-            message: `Passage ${passageRef} is longer than ${passageLimits.bodyMax} characters, so it was not saved.`
-          });
-        } else {
-          passageTexts.add(passageRef);
-          passages.push({
-            row: rowNumber,
-            externalRef: passageRef,
-            draft: {
-              subjectId,
-              title: (cell(row, "passageTitle") || passageRef).slice(0, passageLimits.titleMax),
-              body,
-              paperYear,
-              source: date
-                ? [`DİM ${date.display}`, sector ? `${sector} sector` : "", variant ? `Variant ${variant}` : ""]
-                    .filter((part) => part.length > 0)
-                    .join(", ")
-                : cell(row, "source") || null
-            }
-          });
-        }
-      }
+    // A row that names its paper is meant to be sent again, so it is told when
+    // that cannot work. A sheet that says nothing about a paper is not.
+    let keyProblem: string | null = null;
+    if (externalRef === null && (rawDate.length > 0 || variant.length > 0)) {
+      const part = (name: string, raw: string, read: boolean) =>
+        raw.length === 0 ? [`${name} is empty`] : read ? [] : [`${name} "${raw}" could not be read`];
+      keyProblem = [
+        ...part("Date", rawDate, date !== null),
+        ...part("Sector", sector, slugOf(sector).length > 0),
+        ...part("Variant", variant, slugOf(variant).length > 0),
+        ...part("the question number", rawNumber, number !== null)
+      ].join(", ");
     }
+
+    const filled = new Set<OptionalCell>();
+    const subtopic = subtopicType ? null : cell(row, "subtopic") || null;
+    if (difficulty !== null) filled.add("difficulty");
+    if (rawMarks.length > 0) filled.add("marks");
+    if (cell(row, "explanation").length > 0) filled.add("explanation");
+    if (paperYear !== null) filled.add("paperYear");
+    if (source !== null) filled.add("source");
+    if (subtopic !== null) filled.add("subtopic");
 
     orderKeys.push(number);
     draftRows.push(rowNumber);
     imported.push({
       row: rowNumber,
-      status: reasons.length > 0 ? "draft" : "ready",
+      status: pictureNote !== null ? "image-pending" : reasons.length > 0 ? "draft" : "ready",
       reason: reasons.length > 0 ? reasons.join("; ") : null,
-      subtopic: subtopicType ? null : cell(row, "subtopic") || null,
+      subtopic,
+      cells: { typeGiven: stated !== null, guess, options, optionCells, rawAnswer, pictureNote, textProblem: unlinked, filled },
+      paper,
+      number,
+      earlierRefs,
+      keyProblem,
+      problem,
       externalRef,
       passageRef,
-      passageOrder: null
+      earlierPassageRefs,
+      passageOrder: null,
+      passageByTitle,
+      lostTextRow: null
     });
     drafts.push({
       subjectId,
@@ -1255,6 +1596,16 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
     });
   });
 
+  // Only the texts a question here is about: the row that carried one may have
+  // been left out, and with it the only question on it.
+  const wantedPassages = new Set(imported.map((entry) => entry.passageRef));
+  passages = passages.filter((passage) => wantedPassages.has(passage.externalRef));
+  for (const entry of imported) {
+    if (entry.passageRef !== null && !passageTexts.has(entry.passageRef)) {
+      entry.lostTextRow = lostTexts.get(entry.passageRef) ?? null;
+    }
+  }
+
   // Questions on one passage are served in the order of their numbers. Counted
   // from 1 within the passage, so it does not matter that the paper numbers
   // them 37 to 46; a row with no number follows the numbered ones, in sheet order.
@@ -1273,6 +1624,22 @@ export function importQuestionsFromCsv(csv: string, options: ImportOptions = {})
 
   return done();
 }
+
+/** A text without its spaces and line breaks, to tell whether two are the same. */
+export const squeezed = (text: string) => text.replace(/\s+/g, "");
+
+export function noOptionsYet(type: QuestionType): Problem {
+  return {
+    error:
+      type === "multiple-select"
+        ? "Multiple select needs at least two options in option_a / option_b."
+        : "Multiple choice needs at least two options in option_a / option_b.",
+    reason: "no options yet: the A to E columns are empty and the options could not be read from Answer Options (full)"
+  };
+}
+
+export const needsPicture = (note: string | null) =>
+  `needs its picture${note === null ? "" : ` ("${note}")`}: attach it in the admin form, or tick there that it needs none`;
 
 /**
  * What makes two questions the same question: subject, topic, type, the text
@@ -1313,107 +1680,8 @@ export function withoutDuplicates(
   return { drafts, duplicateRows };
 }
 
-/** A question ready to be saved: the draft, how finished it is, and its sheet key. */
-export interface PlannedQuestion {
-  row: number;
-  draft: QuestionDraft;
-  status: "ready" | "draft";
-  subtopic: string | null;
-  externalRef: string | null;
-  /** Why the question is a draft, in plain English, or null when it is ready. */
-  reason: string | null;
-}
-
-/**
- * Decides what is saved from what the sheet held, once the passages the rows
- * point at are known.
- *
- * - A row on a passage is linked to it, in its order among that passage's
- *   questions. If the passage is not in the bank, the question cannot be
- *   answered without its text: with keepDrafts it is saved as a draft that says
- *   so, without it the row is reported as an error.
- * - A row with a sheet key is saved by that key, which updates the question
- *   already holding it. Only a key repeated inside one paste leaves the later
- *   row out.
- * - A row without a key is left out if the same question is already in the
- *   bank or earlier in the paste, as it always was (see withoutDuplicates).
- *
- * `passages` holds the bank's passages by the sheet's id for them.
- */
-export function planImport(
-  result: Pick<ImportResult, "drafts" | "rows">,
-  context: {
-    bank: Array<Parameters<typeof questionKey>[0]>;
-    passages: ReadonlyMap<string, Pick<Passage, "id">>;
-    keepDrafts: boolean;
-  }
-): { items: PlannedQuestion[]; duplicateRows: number[]; errors: ImportRowError[] } {
-  const seen = new Set(context.bank.map(questionKey));
-  const refsSeen = new Set<string>();
-  const items: PlannedQuestion[] = [];
-  const duplicateRows: number[] = [];
-  const errors: ImportRowError[] = [];
-
-  result.drafts.forEach((original, index) => {
-    const info = result.rows[index];
-    const draft: QuestionDraft = { ...original };
-    const reasons = info.reason === null ? [] : [info.reason];
-
-    if (info.passageRef !== null) {
-      const passage = context.passages.get(info.passageRef);
-      if (passage) {
-        draft.passageId = passage.id;
-        draft.passageOrder = info.passageOrder;
-      } else if (context.keepDrafts) {
-        reasons.push(`passage ${info.passageRef} not in the bank yet; import the Reading texts sheet`);
-      } else {
-        errors.push({
-          row: info.row,
-          message: `Passage ${info.passageRef} is not in the bank yet, so the question cannot be shown. Import the Reading texts sheet first.`
-        });
-        return;
-      }
-    }
-
-    if (info.externalRef !== null) {
-      if (refsSeen.has(info.externalRef)) {
-        duplicateRows.push(info.row);
-        return;
-      }
-      refsSeen.add(info.externalRef);
-    } else {
-      const key = questionKey(draft);
-      if (seen.has(key)) {
-        duplicateRows.push(info.row);
-        return;
-      }
-      seen.add(key);
-    }
-
-    items.push({
-      row: info.row,
-      draft,
-      status: reasons.length > 0 ? "draft" : info.status,
-      subtopic: info.subtopic,
-      externalRef: info.externalRef,
-      reason: reasons.length > 0 ? reasons.join("; ") : null
-    });
-  });
-
-  return { items, duplicateRows, errors };
-}
-
-/** One passage read from a Reading texts sheet. */
-export interface SheetPassage {
-  row: number;
-  externalRef: string;
-  draft: PassageDraft;
-  /** False when the sheet has no subject column and the subject is a guess. */
-  subjectGiven: boolean;
-}
-
 export interface PassageImportResult {
-  passages: SheetPassage[];
+  passages: ImportedPassage[];
   errors: ImportRowError[];
   headerProblem?: true;
 }
@@ -1434,8 +1702,10 @@ const questionOnlyHeaders = [
   "prompt",
   "question_text",
   "question_(original_az)",
+  "question_(original)",
   "correct_answer",
   "correct_answer_(dim)",
+  "correct_answer_(official)",
   "correctanswer"
 ];
 
@@ -1460,6 +1730,10 @@ export function looksLikePassageSheet(csv: string): boolean {
   if (!first) return false;
   const headers = first.cells.map(normalizeHeader);
   const mapping = passageColumns(first.cells);
+  // Whatever its columns are called, a sheet the questions import can read is
+  // one of questions: it has a subject, a topic, a question and an answer.
+  const questions = mapHeaders(first.cells);
+  if (["subjectId", "topicId", "prompt", "correctAnswer"].every((field) => questions[field] !== undefined)) return false;
   return (
     mapping.ref !== undefined &&
     mapping.body !== undefined &&
@@ -1480,7 +1754,7 @@ function guessPassageSubject(text: string): string {
  */
 export function importPassagesFromCsv(csv: string): PassageImportResult {
   const { rows, unterminatedRow } = readSheetRows(csv);
-  const passages: SheetPassage[] = [];
+  const passages: ImportedPassage[] = [];
   const errors: ImportRowError[] = [];
 
   if (unterminatedRow !== undefined) {
@@ -1556,6 +1830,8 @@ export function importPassagesFromCsv(csv: string): PassageImportResult {
       row: rowNumber,
       externalRef,
       subjectGiven: given !== null,
+      given: { title: cell(row, "title").length > 0, source: date !== null, paperYear: date !== null },
+      paper: { date: date?.iso ?? "", sector, variant },
       draft: {
         subjectId: given ?? guessPassageSubject(body),
         title: (cell(row, "title") || externalRef).slice(0, passageLimits.titleMax),

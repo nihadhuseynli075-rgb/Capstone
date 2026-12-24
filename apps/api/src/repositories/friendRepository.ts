@@ -8,7 +8,7 @@ import type {
   FriendsOverview,
   SentFriendRequest
 } from "@grade9/shared";
-import { cleanName, isReadableName } from "@grade9/shared";
+import { cleanName, isReadableName, isReservedName } from "@grade9/shared";
 import { isUuid } from "../lib/ids";
 import { PublicError } from "../lib/publicError";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
@@ -102,18 +102,20 @@ async function rowsInvolving(me: string): Promise<FriendshipRow[]> {
 // People
 // ---------------------------------------------------------------------------
 
-function toPerson(row: Record<string, unknown>): FriendPerson {
+export function toPerson(row: Record<string, unknown>): FriendPerson {
   // Cleaned as the profile page cleans a new name, so one saved before that,
   // made only of characters that draw nothing, does not show as a blank.
   const name = typeof row.full_name === "string" ? cleanName(row.full_name) : "";
+  const username = typeof row.username === "string" ? row.username : "";
 
   return {
     id: row.id as string,
     // Never the start of the email address as a stand-in: that would hand part
     // of it to somebody who was not given it. Every profile has a name, so this
-    // only covers a row that has been edited by hand, or an unreadable one.
-    fullName: isReadableName(name) ? name : "Exampeak student",
-    username: typeof row.username === "string" ? row.username : "",
+    // only covers a row that has been edited by hand, or an unreadable one, or a
+    // name that would pass for somebody who runs the site (see isReservedName).
+    fullName: isReadableName(name) && !isReservedName(name) ? name : "Exampeak student",
+    username: isReservedName(username) ? "" : username,
     avatarUrl: typeof row.avatar_url === "string" && row.avatar_url.length > 0 ? row.avatar_url : null
   };
 }

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { replaceRoute } from "../../app/router";
+import { replaceRoute, useRouteParam } from "../../app/router";
 import { useLanguage } from "../../lib/i18n";
-import { emailProblemText, errorText, passwordProblemText } from "../profile/profileText";
+import { emailProblemText, errorText, passwordProblemText, type Message } from "../profile/profileText";
 import { useAuth } from "./AuthContext";
 import { AuthLayout, Field, PasswordField, focusFirstError } from "./AuthLayout";
 import { emailProblem, passwordProblem } from "./authValidation";
+import { rememberTypedEmail, rememberedTypedEmail, safeReturnPath, signInRoute } from "./returnPath";
 
 /**
  * A forgotten password, both halves.
@@ -22,7 +23,8 @@ import { emailProblem, passwordProblem } from "./authValidation";
  *
  * Only the browser that asked for the link can use it. Opened in another one
  * (the email read on a phone), it cannot sign in there, and the page says why
- * above the form, which sends a link that will work there.
+ * above the form, which sends a link that will work there. So it does for a
+ * link that has expired or was used before.
  */
 export function ResetPasswordPage() {
   const { t } = useLanguage();
@@ -36,18 +38,23 @@ export function ResetPasswordPage() {
     clearRedirectResult
   } = useAuth();
 
+  // The page that sent the student to sign in, carried on from there.
+  const returnTo = safeReturnPath(useRouteParam("next"));
+
   // Kept here once read, so the note stays while the student fills the form in.
-  const [openedElsewhere, setOpenedElsewhere] = useState(false);
+  const [linkProblem, setLinkProblem] = useState<LinkProblem | null>(null);
 
   useEffect(() => {
-    if (redirectResult?.errorCode === "other-browser") {
-      setOpenedElsewhere(true);
+    const code = redirectResult?.errorCode;
+    if (code === "other-browser" || code === "otp_expired") {
+      setLinkProblem(code);
       clearRedirectResult();
     }
   }, [redirectResult, clearRedirectResult]);
 
   return user ? (
     <NewPasswordForm
+      returnTo={returnTo}
       onSave={async (password) => {
         await updatePassword(password);
         clearPasswordRecovery();
@@ -56,28 +63,36 @@ export function ResetPasswordPage() {
   ) : (
     <RequestLinkForm
       configured={configured}
-      onRequest={requestPasswordReset}
-      openedElsewhere={openedElsewhere}
+      onRequest={(email) => requestPasswordReset(email, returnTo)}
+      linkProblem={linkProblem}
+      returnTo={returnTo}
       t={t}
     />
   );
 }
 
+/** Why the reset link that opened the page did nothing: it only works in another browser, or is used up. */
+type LinkProblem = "other-browser" | "otp_expired";
+
 function RequestLinkForm({
   configured,
   onRequest,
-  openedElsewhere,
+  linkProblem,
+  returnTo,
   t
 }: {
   configured: boolean;
   onRequest: (email: string) => Promise<void>;
-  /** The page was opened by a reset link that only works in another browser. */
-  openedElsewhere: boolean;
+  linkProblem: LinkProblem | null;
+  returnTo: string;
   t: ReturnType<typeof useLanguage>["t"];
 }) {
-  const [email, setEmail] = useState("");
-  const [fieldError, setFieldError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  // The address just typed on the page that led here, which is then forgotten.
+  const [email, setEmail] = useState(rememberedTypedEmail);
+  useEffect(() => rememberTypedEmail(""), []);
+
+  const [fieldError, setFieldError] = useState<Message | null>(null);
+  const [formError, setFormError] = useState<Message | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -85,7 +100,7 @@ function RequestLinkForm({
     event.preventDefault();
 
     const problem = emailProblem(email);
-    setFieldError(problem ? emailProblemText(problem, t) : null);
+    setFieldError(problem ? { text: (t) => emailProblemText(problem, t) } : null);
     if (problem) {
       focusFirstError("reset-email");
       return;
@@ -100,7 +115,7 @@ function RequestLinkForm({
     } catch (cause) {
       // Only failures that say nothing about the address get here: the
       // server down, the network gone, too many tries.
-      setFormError(errorText(cause, t));
+      setFormError({ text: (t) => errorText(cause, t) });
     } finally {
       setSending(false);
     }
@@ -112,7 +127,8 @@ function RequestLinkForm({
       subtitle={t("auth.resetSubtitle")}
       footer={
         <>
-          <span>{t("auth.rememberedIt")}</span> <a href="#/login">{t("nav.signIn")}</a>
+          <span>{t("auth.rememberedIt")}</span>{" "}
+          <a href={`#${signInRoute("login", returnTo)}`}>{t("nav.signIn")}</a>
         </>
       }
     >
@@ -123,9 +139,9 @@ function RequestLinkForm({
       )}
 
       {/* Until a new link is sent, whose own banner says to open it in this browser. */}
-      {openedElsewhere && !sent && (
+      {linkProblem && !sent && (
         <p className="error-banner" role="alert">
-          {t("auth.resetOtherBrowser")}
+          {t(linkProblem === "other-browser" ? "auth.resetOtherBrowser" : "auth.resetLinkExpired")}
         </p>
       )}
 
@@ -137,7 +153,7 @@ function RequestLinkForm({
 
       {formError && (
         <p className="error-banner" role="alert">
-          {formError}
+          {formError.text(t)}
         </p>
       )}
 
@@ -150,7 +166,7 @@ function RequestLinkForm({
           inputMode="email"
           placeholder="you@example.com"
           value={email}
-          error={fieldError}
+          error={fieldError?.text(t)}
           disabled={sending || !configured}
           onChange={(event) => {
             setEmail(event.target.value);
@@ -166,12 +182,18 @@ function RequestLinkForm({
   );
 }
 
-function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<void> }) {
+function NewPasswordForm({
+  onSave,
+  returnTo
+}: {
+  onSave: (password: string) => Promise<void>;
+  returnTo: string;
+}) {
   const { t } = useLanguage();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState<{ password?: string; confirm?: string }>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ password?: Message; confirm?: Message }>({});
+  const [formError, setFormError] = useState<Message | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -179,8 +201,9 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<voi
     event.preventDefault();
 
     const problem = passwordProblem(password);
-    const passwordError = problem ? passwordProblemText(problem, t) : undefined;
-    const confirmError = password !== confirm ? t("profile.passwordMismatch") : undefined;
+    const passwordError: Message | undefined = problem ? { text: (t) => passwordProblemText(problem, t) } : undefined;
+    const confirmError: Message | undefined =
+      password !== confirm ? { text: (t) => t("profile.passwordMismatch") } : undefined;
 
     setErrors({ password: passwordError, confirm: confirmError });
     setFormError(null);
@@ -195,7 +218,7 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<voi
       await onSave(password);
       setSaved(true);
     } catch (cause) {
-      setFormError(errorText(cause, t));
+      setFormError({ text: (t) => errorText(cause, t) });
     } finally {
       setSaving(false);
     }
@@ -204,8 +227,8 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<voi
   if (saved) {
     return (
       <AuthLayout title={t("auth.newPasswordTitle")} subtitle={t("auth.newPasswordSaved")} footer={null}>
-        <button type="button" className="primary-button auth-submit" onClick={() => replaceRoute("/")}>
-          {t("auth.goToDashboard")}
+        <button type="button" className="primary-button auth-submit" onClick={() => replaceRoute(returnTo)}>
+          {t(returnTo === "/" ? "auth.goToDashboard" : "age.continue")}
         </button>
       </AuthLayout>
     );
@@ -215,7 +238,7 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<voi
     <AuthLayout title={t("auth.newPasswordTitle")} subtitle={t("auth.newPasswordSubtitle")} footer={null}>
       {formError && (
         <p className="error-banner" role="alert">
-          {formError}
+          {formError.text(t)}
         </p>
       )}
 
@@ -226,7 +249,7 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<voi
           autoComplete="new-password"
           hint={t("profile.passwordHint")}
           value={password}
-          error={errors.password}
+          error={errors.password?.text(t)}
           disabled={saving}
           onChange={(event) => setPassword(event.target.value)}
         />
@@ -236,7 +259,7 @@ function NewPasswordForm({ onSave }: { onSave: (password: string) => Promise<voi
           label={t("profile.confirmPassword")}
           autoComplete="new-password"
           value={confirm}
-          error={errors.confirm}
+          error={errors.confirm?.text(t)}
           disabled={saving}
           onChange={(event) => setConfirm(event.target.value)}
         />

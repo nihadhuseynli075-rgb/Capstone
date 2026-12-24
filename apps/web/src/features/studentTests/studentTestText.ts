@@ -13,8 +13,11 @@ export function studentTestErrorText(cause: unknown, t: Translate): string {
   if (cause instanceof ApiError) {
     switch (cause.code) {
       case "gone":
-      case "not-friends":
         return t("mytests.error.gone");
+      case "not-friends":
+        return t("friendPage.notFriends");
+      case "changed":
+        return t("maker.changedElsewhere");
       case "no-questions":
         return t("mytests.error.noQuestions");
       case "too-many-tests":

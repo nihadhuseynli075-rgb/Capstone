@@ -22,6 +22,8 @@ interface Seen {
 
 const seen: Seen[] = [];
 let replies = 0;
+/** Set while the stand-in answers every request with an error. */
+let down = false;
 
 const stub = http.createServer((request, response) => {
   let raw = "";
@@ -38,19 +40,25 @@ const stub = http.createServer((request, response) => {
       return send({ results: [{ flagged: String(body.input).includes("FLAG ME") }] });
     }
 
+    if (down) {
+      response.writeHead(400, { "content-type": "application/json" });
+      return response.end(JSON.stringify({ error: { message: "The service is down." } }));
+    }
+
     const text = (body.input?.[0]?.content ?? []).map((part: { text?: string }) => part.text ?? "").join("\n");
     seen.push({ kind: "responses", text });
     const asked = /<student_question>\n([\s\S]*?)\n<\/student_question>/.exec(text)?.[1] ?? "";
     replies += 1;
     // What the model says. "SAY BAD" makes it say something the moderation
     // flags, which is how a reply it should never have written is made here.
+    const isMark = body.text?.format?.name === "mark";
     const reply = asked.includes("SAY BAD") ? "Here is FLAG ME for you." : `Reply number ${replies}.`;
     setTimeout(
       () =>
         send({
           status: "completed",
           model: body.model,
-          output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ reply }) }] }],
+          output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(isMark ? { score: 1, feedback: "Good." } : { reply }) }] }],
           usage: { input_tokens: 10, output_tokens: 5 }
         }),
       asked.includes("SLOW") ? 150 : 0
@@ -150,6 +158,42 @@ async function explain(
   return { status: response.status, body: (await response.json()) as { reply?: string; code?: string } };
 }
 
+/** A bank question about a reading text, and a paper of it, started but not handed in. */
+async function paperWithText(type: "open-ended" | "multiple-choice", studentKey: string = randomUUID()) {
+  const { createPassage } = await import("../repositories/passageRepository");
+  const { createQuestions } = await import("../repositories/questionRepository");
+  const passage = await createPassage({ subjectId: "english", title: "The fox", body: "A fox lived in the wood.", paperYear: null, source: null });
+  const bank = await createQuestions(
+    [0, 1].map((position) => ({
+      ...question(position),
+      subjectId: "english",
+      topicId: "reading",
+      difficulty: "easy" as const,
+      type,
+      paperYear: null,
+      source: null,
+      translations: {},
+      passageId: passage.id,
+      passageOrder: position + 1
+    }))
+  );
+  const attempt = await createAttempt({
+    studentKey,
+    settings: { subjectId: "english", topicIds: ["reading"], difficultyMode: "easy", questionCount: 2, timeLimitMinutes: null },
+    questions: bank.map((item, position) => ({ ...question(position), questionId: item.id, subjectId: "english", type }))
+  });
+  return { attemptId: attempt.id, studentKey };
+}
+
+async function post(path: string, body: unknown): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${base}/api/tests/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  return { status: response.status, body: await response.json() };
+}
+
 const sentToTheModel = () => seen.filter((item) => item.kind === "responses").map((item) => item.text);
 
 describe("Explain with AI, as the browser can ask for it", () => {
@@ -238,6 +282,21 @@ describe("Explain with AI, as the browser can ask for it", () => {
     const [one, two] = await Promise.all([explain(paper, { question: "SLOW one" }), explain(paper, { question: "SLOW two" })]);
 
     assert.deepEqual([one.status, two.status].sort(), [200, 429]);
+    // Its own code: the student has not asked for a lot of explanations.
+    assert.equal((one.status === 429 ? one : two).body.code, "explain-busy");
+  });
+
+  test("a press the AI service failed on does not count, so an outage uses up nobody's hour", async () => {
+    const paper = await handedIn();
+    down = true;
+    try {
+      for (let press = 1; press <= 31; press += 1) {
+        assert.equal((await explain(paper)).body.code, "ai-error", `press ${press}`);
+      }
+    } finally {
+      down = false;
+    }
+    assert.equal((await explain(paper)).status, 200);
   });
 
   test("what the student typed is still checked first", async () => {
@@ -249,5 +308,51 @@ describe("Explain with AI, as the browser can ask for it", () => {
     assert.equal(flagged.status, 422);
     assert.equal(flagged.body.code, "ai-declined");
     assert.deepEqual(sentToTheModel(), []);
+  });
+});
+
+describe("a paper with a reading text", () => {
+  test("the marker is given the text, and the result carries it once with its questions", async () => {
+    const paper = await paperWithText("open-ended");
+    seen.length = 0;
+    const handed = await post(`${paper.attemptId}/submit`, {
+      studentKey: paper.studentKey,
+      timeTakenSeconds: 5,
+      answers: [
+        { questionId: "x", position: 0, answer: "A fox \ud83e lived\u0000 there." },
+        { questionId: "x", position: 1, answer: "" }
+      ]
+    });
+    assert.equal(handed.status, 200, JSON.stringify(handed.body));
+    assert.equal(handed.body.reviews[0].score, 1);
+    // Half an emoji is one more thing Postgres cannot hold (S05).
+    assert.equal(handed.body.reviews[0].studentAnswer, "A fox  lived there.");
+    assert.match(sentToTheModel()[0], /<reading_text>\nThe fox\n\nA fox lived in the wood\.\n<\/reading_text>/);
+
+    const shown = [{ title: "The fox", body: "A fox lived in the wood.", positions: [0, 1] }];
+    const withoutId = (passages: Array<{ id: string }>) => passages.map(({ id: _id, ...rest }) => rest);
+    assert.deepEqual(withoutId(handed.body.passages), shown);
+
+    const again = await fetch(`${base}/api/tests/attempts/${paper.attemptId}?studentKey=${paper.studentKey}`);
+    assert.deepEqual(withoutId(((await again.json()) as { passages: Array<{ id: string }> }).passages), shown);
+  });
+});
+
+describe("reports one student may send", () => {
+  test("requests that are turned away use up nobody's", async () => {
+    const paper = await handedIn();
+    const open = await paperWithText("multiple-choice", paper.studentKey);
+    const report = (attemptId: string, studentKey: string, position = 0) =>
+      post(`${attemptId}/report`, { studentKey, position, reason: "unclear", details: "" });
+
+    // Somebody who knows the student's id, against a test that is not handed
+    // in, one that does not exist, and one that is not theirs.
+    for (let press = 0; press < 15; press += 1) {
+      assert.equal((await report(open.attemptId, paper.studentKey)).status, 409);
+      assert.equal((await report(randomUUID(), paper.studentKey)).status, 404);
+      assert.equal((await report(paper.attemptId, randomUUID())).status, 403);
+    }
+    assert.equal((await report(paper.attemptId, paper.studentKey)).status, 201);
+    assert.equal((await report(paper.attemptId, paper.studentKey)).body.code, "already-reported");
   });
 });

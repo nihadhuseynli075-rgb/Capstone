@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouteParam } from "../app/router";
 import { useAuth } from "../features/auth/AuthContext";
-import { signInRoute } from "../features/auth/returnPath";
+import { currentRoute, signInRoute } from "../features/auth/returnPath";
 import { fill } from "../features/friends/fill";
 import { Avatar } from "../features/profile/Avatar";
 import { SittableTestList, StudentTestErrorBanner } from "../features/studentTests/StudentTestLists";
@@ -22,6 +22,8 @@ export function FriendPage() {
     { status: "loading" } | { status: "ready"; page: PersonTests } | { status: "error"; cause: unknown }
   >({ status: "loading" });
 
+  const [retries, setRetries] = useState(0);
+
   useEffect(() => {
     if (!user || !id) return;
     let active = true;
@@ -32,7 +34,7 @@ export function FriendPage() {
     return () => {
       active = false;
     };
-  }, [user?.id, id]);
+  }, [user?.id, id, retries]);
 
   const back = (
     <a className="link-button friend-page-back" href="#/friends">
@@ -53,7 +55,7 @@ export function FriendPage() {
           <p className="panel-hint">{configured ? t("friends.signedOut") : t("settings.notConfigured")}</p>
           {configured && (
             <div className="settings-actions">
-              <a className="primary-button" href={`#${signInRoute("login", "/friends")}`}>
+              <a className="primary-button" href={`#${signInRoute("login", currentRoute())}`}>
                 {t("nav.signIn")}
               </a>
             </div>
@@ -85,7 +87,7 @@ export function FriendPage() {
           {t("friendPage.loading")}
         </p>
       )}
-      {load.status === "error" && <StudentTestErrorBanner cause={load.cause} />}
+      {load.status === "error" && <StudentTestErrorBanner cause={load.cause} onRetry={() => setRetries((count) => count + 1)} />}
 
       {load.status === "ready" && (
         <>

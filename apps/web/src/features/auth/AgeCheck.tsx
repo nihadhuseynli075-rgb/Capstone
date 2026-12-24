@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MIN_ACCOUNT_AGE, birthYearProblem, latestAccountBirthYear, parseBirthYear } from "@grade9/shared";
 import { navigate } from "../../app/router";
-import { fill, useLanguage } from "../../lib/i18n";
+import { fill, useLanguage, type TranslationKey } from "../../lib/i18n";
 import { ApiError } from "../../services/apiClient";
 import { useAuth } from "./AuthContext";
 import { AuthLayout, Field, focusFirstError } from "./AuthLayout";
@@ -29,8 +29,8 @@ export function AgeCheckPage({ onRefused }: { onRefused: () => void }) {
   const { user, confirmAge, signOut } = useAuth();
 
   const [year, setYear] = useState("");
-  const [fieldError, setFieldError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<TranslationKey | null>(null);
+  const [formError, setFormError] = useState<TranslationKey | null>(null);
   const [saving, setSaving] = useState(false);
   // A year too late for an account, shown back before anything is deleted.
   const [tooYoung, setTooYoung] = useState<number | null>(null);
@@ -65,7 +65,7 @@ export function AgeCheckPage({ onRefused }: { onRefused: () => void }) {
         setSaving(false);
         return;
       }
-      setFormError(t("age.errFailed"));
+      setFormError("age.errFailed");
       setSaving(false);
     }
   }
@@ -103,7 +103,7 @@ export function AgeCheckPage({ onRefused }: { onRefused: () => void }) {
       >
         {formError && (
           <p className="error-banner" role="alert">
-            {formError}
+            {t(formError)}
           </p>
         )}
 
@@ -145,7 +145,7 @@ export function AgeCheckPage({ onRefused }: { onRefused: () => void }) {
     // account is sent like any other: the API answers "too-young" without
     // changing anything, and the page shows it back (above).
     if (typed === null || birthYearProblem(typed) === "invalid") {
-      setFieldError(t("auth.errBirthYear"));
+      setFieldError("auth.errBirthYear");
       focusFirstError("age-birth-year");
       return;
     }
@@ -165,7 +165,7 @@ export function AgeCheckPage({ onRefused }: { onRefused: () => void }) {
     >
       {formError && (
         <p className="error-banner" role="alert">
-          {formError}
+          {t(formError)}
         </p>
       )}
 
@@ -183,7 +183,7 @@ export function AgeCheckPage({ onRefused }: { onRefused: () => void }) {
             autoComplete="bday-year"
             maxLength={4}
             value={year}
-            error={fieldError}
+            error={fieldError && t(fieldError)}
             disabled={saving}
             onChange={(event) => setYear(event.target.value)}
           />

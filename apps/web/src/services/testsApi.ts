@@ -6,6 +6,7 @@ import type {
   MockTest,
   PauseState,
   QuestionReview,
+  ReviewPassage,
   ReportReason,
   Sector,
   SiteLanguage,
@@ -13,7 +14,7 @@ import type {
   TestResult,
   TestSettings
 } from "@grade9/shared";
-import { ApiError, apiRequest } from "./apiClient";
+import { AI_REQUEST_TIMEOUT_MS, ApiError, apiRequest } from "./apiClient";
 import { peekIdentity, resolveStudentIdentity, type StudentIdentity } from "../lib/studentKey";
 
 export interface CatalogTopic {
@@ -252,7 +253,8 @@ export function submitTest(
     result: await apiRequest<TestResult>(`/api/tests/${attemptId}/submit`, {
       method: "POST",
       body: { studentKey, answers, timeTakenSeconds },
-      token
+      token,
+      timeoutMs: AI_REQUEST_TIMEOUT_MS
     }),
     studentKey
   }));
@@ -286,7 +288,8 @@ export function explainQuestion(
     apiRequest<{ reply: string }>(`/api/tests/${encodeURIComponent(attemptId)}/explain`, {
       method: "POST",
       body: { studentKey, ...request },
-      token
+      token,
+      timeoutMs: AI_REQUEST_TIMEOUT_MS
     })
   );
 }
@@ -349,6 +352,8 @@ export interface PastAttempt {
   reviews: QuestionReview[];
   /** Positions of questions the student has reported (absent from an older API). */
   reportedPositions?: number[];
+  /** The reading texts its questions were about (absent from an older API). */
+  passages?: ReviewPassage[];
   /** The student-made test this sat, while it still exists. */
   studentTest?: { id: string; title: string } | null;
 }

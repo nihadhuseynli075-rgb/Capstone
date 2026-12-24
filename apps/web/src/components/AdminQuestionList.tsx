@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { BankQuestion, Passage, QuestionStatus, QuestionType } from "@grade9/shared";
 import {
+  aiQuestionSource,
   decodeAnswerSet,
   difficultyNames,
   followsSiteLanguage,
@@ -11,6 +12,9 @@ import {
   subjects,
   topicName
 } from "@grade9/shared";
+import { usablePassageFilter, type PassagesState } from "../features/admin/questionLists";
+import { adminText } from "./adminText";
+import { PassagesNote } from "./PassagesNote";
 
 /**
  * The admin dashboard's "All questions" list, redesigned 7 Nov 2026.
@@ -32,6 +36,17 @@ import {
  */
 
 type StatusFilter = "" | QuestionStatus;
+
+/**
+ * What the list narrows and groups by itself. The page keeps it, because the
+ * list is taken off the page while a question is edited and would come back
+ * showing all of them again.
+ */
+export interface QuestionListView {
+  status: StatusFilter;
+  type: "" | QuestionType;
+  grouped: boolean;
+}
 
 const statusNames: Record<QuestionStatus, string> = {
   ready: "Ready",
@@ -66,12 +81,16 @@ type Unit = { kind: "single"; question: BankQuestion } | { kind: "passage"; pass
 export function AdminQuestionList({
   questions: listed,
   passages,
+  passagesState,
+  onRetryPassages,
+  view,
+  onView,
   editingId,
   subjectFilter,
   onSubjectFilter,
   search,
   onSearch,
-  passageFilter,
+  passageFilter: chosenPassage,
   onPassageFilter,
   onEdit,
   onDelete,
@@ -80,6 +99,10 @@ export function AdminQuestionList({
 }: {
   questions: BankQuestion[];
   passages: Passage[];
+  passagesState: PassagesState;
+  onRetryPassages: () => void;
+  view: QuestionListView;
+  onView: (view: QuestionListView) => void;
   editingId: string | null;
   subjectFilter: string;
   onSubjectFilter: (subjectId: string) => void;
@@ -92,9 +115,12 @@ export function AdminQuestionList({
   onEditPassage: (passage: Passage) => void;
   emptyText: string;
 }) {
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
-  const [typeFilter, setTypeFilter] = useState<"" | QuestionType>("");
-  const [grouped, setGrouped] = useState(true);
+  const { status: statusFilter, type: typeFilter, grouped } = view;
+  const setStatusFilter = (status: StatusFilter) => onView({ ...view, status });
+
+  const subjectPassages = passages.filter((passage) => !subjectFilter || passage.subjectId === subjectFilter);
+  // The filter can still name a passage deleted since, which the box cannot show.
+  const passageFilter = usablePassageFilter(chosenPassage, subjectPassages);
 
   const questions = useMemo(() => uniqueById(listed), [listed]);
   const passageById = useMemo(() => new Map(passages.map((passage) => [passage.id, passage])), [passages]);
@@ -144,8 +170,6 @@ export function AdminQuestionList({
     return result;
   }, [shown, grouped]);
 
-  const subjectPassages = passages.filter((passage) => !subjectFilter || passage.subjectId === subjectFilter);
-
   return (
     <div className="admin-questions">
       <div className="admin-toolbar">
@@ -173,7 +197,7 @@ export function AdminQuestionList({
 
         <label className="toolbar-field">
           Answer type
-          <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as "" | QuestionType)}>
+          <select value={typeFilter} onChange={(event) => onView({ ...view, type: event.target.value as "" | QuestionType })}>
             <option value="">All types</option>
             {questionTypes.map((type) => (
               <option key={type} value={type}>
@@ -197,10 +221,12 @@ export function AdminQuestionList({
         </label>
 
         <label className="toolbar-toggle">
-          <input type="checkbox" checked={grouped} onChange={(event) => setGrouped(event.target.checked)} />
+          <input type="checkbox" checked={grouped} onChange={(event) => onView({ ...view, grouped: event.target.checked })} />
           Group by passage
         </label>
       </div>
+
+      {passagesState === "failed" && <PassagesNote state={passagesState} onRetry={onRetryPassages} />}
 
       {/* The counts are the status filter: pressing one shows only those. */}
       <div className="status-filter" role="group" aria-label="Show questions by status">
@@ -250,6 +276,7 @@ export function AdminQuestionList({
               <li key={`passage-${unit.passageId}`} className="passage-group">
                 <PassageGroupHead
                   passage={passageById.get(unit.passageId) ?? null}
+                  passagesState={passagesState}
                   count={unit.questions.length}
                   onEditPassage={onEditPassage}
                 />
@@ -275,12 +302,21 @@ export function AdminQuestionList({
   );
 }
 
+/** What stands in for the title of a passage the page does not have. */
+const missingPassage: Record<PassagesState, string> = {
+  loading: adminText.passagesLoading,
+  failed: adminText.passagesFailed,
+  ready: "A passage that has been deleted"
+};
+
 function PassageGroupHead({
   passage,
+  passagesState,
   count,
   onEditPassage
 }: {
   passage: Passage | null;
+  passagesState: PassagesState;
   count: number;
   onEditPassage: (passage: Passage) => void;
 }) {
@@ -292,7 +328,7 @@ function PassageGroupHead({
         <p className="passage-group-kicker">
           Passage · {count} question{count === 1 ? "" : "s"}
         </p>
-        <h3 className="passage-group-title">{passage?.title ?? "A passage that has been deleted"}</h3>
+        <h3 className="passage-group-title">{passage?.title ?? missingPassage[passagesState]}</h3>
         {passage && open && <p className="passage-group-body">{passage.body}</p>}
       </div>
       {passage && (
@@ -388,6 +424,11 @@ function QuestionCard({
         )}
 
         {question.status !== "ready" && <p className="admin-question-hint">{statusHints[question.status]}</p>}
+
+        {/* Only while it is a draft: the source stays after it is checked and saved. */}
+        {question.status === "draft" && question.source === aiQuestionSource.unconfirmed && (
+          <p className="warning-banner">{adminText.aiUnconfirmed}</p>
+        )}
 
         {followsSiteLanguage(question.subjectId) && (
           <p className="admin-translations">

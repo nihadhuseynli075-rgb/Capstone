@@ -30,6 +30,7 @@ export function FriendsList({
     <section className="panel friends-panel" aria-labelledby="friends-list-title">
       <h2 id="friends-list-title">{t("friends.listTitle")}</h2>
 
+      {friends.length > 0 && <p className="panel-hint">{t("friends.notCounted")}</p>}
       {friends.length === 0 ? (
         <p className="panel-hint">{t("friends.empty")}</p>
       ) : (

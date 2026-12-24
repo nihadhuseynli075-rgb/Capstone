@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLanguage } from "../../lib/i18n";
-import { errorText } from "../profile/profileText";
+import { errorText, type Message } from "../profile/profileText";
 import { useAuth } from "./AuthContext";
 
 /** Google's "G" in its four colours, which Google's sign-in guidelines ask for. */
@@ -63,8 +63,8 @@ export function GoogleButton({
   returnTo
 }: {
   disabled?: boolean;
-  /** Called with the reason to show, already in the site language, or null to clear it. */
-  onError: (message: string | null) => void;
+  /** Called with the reason to show, or null to clear it. */
+  onError: (message: Message | null) => void;
   returnTo?: string;
 }) {
   const { t } = useLanguage();
@@ -79,7 +79,7 @@ export function GoogleButton({
       await signInWithGoogle(returnTo);
     } catch (cause) {
       setLeaving(false);
-      onError(errorText(cause, t));
+      onError({ text: (t) => errorText(cause, t) });
     }
   }
 

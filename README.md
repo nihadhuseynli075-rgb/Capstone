@@ -65,15 +65,22 @@ dashboard shows a banner, so this is never a silent surprise.
    before it are left as they are. Deploy the API before running either.
    `0020` adds tests that students make themselves and the reported
    questions the admin dashboard lists. `0021` lets a timed custom test be
-   paused.) On a project that has `0001`-`0017` already, these four on their
+   paused. `0022` stops anyone listing the pictures in the `question-images`
+   bucket, keeps the number of questions of each student-made test ready for
+   lists, and adds the function `complete_attempt`, which saves a handed-in
+   test and all its answers in one step, so a database that stops in between
+   cannot leave a result half saved. The API works without it too: it then
+   saves in several steps, and looks for the function again every five
+   minutes.) On a project that has `0001`-`0017` already, these five on their
    own are enough, in this order and one file at a time:
    [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql) first, on
    its own, once the API and the web app from the same commit are deployed;
    then
    [`0018_private_avatars.sql`](supabase/migrations/0018_private_avatars.sql),
-   [`0020_student_tests_and_reports.sql`](supabase/migrations/0020_student_tests_and_reports.sql)
+   [`0020_student_tests_and_reports.sql`](supabase/migrations/0020_student_tests_and_reports.sql),
+   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql)
    and
-   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql).
+   [`0022_private_picture_list_and_test_counts.sql`](supabase/migrations/0022_private_picture_list_and_test_counts.sql).
 6. Under **Authentication → Providers**, make sure Email is enabled. Google is
    optional and has its own steps, below.
 7. Restart the API. `GET /health` should now report `"storageMode": "supabase"`.
@@ -340,7 +347,9 @@ their own, which need nothing running (the API's, then the web app's):
 npm test
 ```
 
-With the API running, the end-to-end check walks the full flow — admin sign-in,
+With the API running on its own, without a database (it stops before writing
+anything when `/health` says `supabase`, because its made-up questions would stay
+in the question bank), the end-to-end check walks the full flow — admin sign-in,
 question CRUD, spreadsheet import, generating a test, marking it, history and
 the personal-best comparison:
 
@@ -361,9 +370,10 @@ npm run smoke:supabase
 ```
 
 The stand-in is not Supabase: row level security and the migration SQL are
-only proven against a real project. It does play Google, though, so the whole
-Google sign-in can be tried in a browser without a Google project; the comment
-at the top of [`scripts/supabase-standin.mjs`](scripts/supabase-standin.mjs)
+only proven against a real project. It has no database functions either, so a
+paper is handed in there as on a project without `0022`, in several steps. It
+does play Google, though, so the whole Google sign-in can be tried in a browser
+without a Google project; the comment at the top of [`scripts/supabase-standin.mjs`](scripts/supabase-standin.mjs)
 says how.
 
 ## Layout

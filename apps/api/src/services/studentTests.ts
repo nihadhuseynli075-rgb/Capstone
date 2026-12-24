@@ -15,8 +15,10 @@ import {
   repeatedOption,
   studentQuestionTypes,
   studentTestLimits,
+  studentTestTextLength,
   subjects
 } from "@grade9/shared";
+import { containsText } from "../lib/likePattern";
 import type { AttemptQuestion } from "../repositories/attemptRepository";
 import { toAttemptQuestion, toExamQuestion } from "./mockTestGenerator";
 import { localizeQuestion } from "./questionTranslations";
@@ -92,13 +94,21 @@ export const studentTestSchema = z.object({
     .max(limits.maxQuestions, `A test can have at most ${limits.maxQuestions} questions.`)
 });
 
+/** The longest link into the bucket. The upload's own are about half this; only an inline picture is longer. */
+const MAX_PICTURE_LINK = 300;
+
 /**
  * Whether a picture link is one the upload made: the question-image bucket's
  * public address, or (with no Supabase, locally) an inline picture.
  */
 export function isUploadedPicture(link: string, bucketPrefix: string | null): boolean {
   if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(link)) return bucketPrefix === null;
-  return bucketPrefix !== null && link.startsWith(bucketPrefix) && !link.slice(bucketPrefix.length).includes("..");
+  return (
+    bucketPrefix !== null &&
+    link.length <= MAX_PICTURE_LINK &&
+    link.startsWith(bucketPrefix) &&
+    !link.slice(bucketPrefix.length).includes("..")
+  );
 }
 
 /**
@@ -137,10 +147,14 @@ export function ownQuestionProblem(question: OwnQuestion, number: number): strin
  * A draft checked and tidied, or the first problem with it. A multiple-select
  * answer is written again in the options' order (encodeAnswerSet), so two
  * tests with the same ticks store the same answer.
+ *
+ * `savedTextLength` is how much text the test already holds when one is being
+ * changed: a test from before there was a limit on it can still be edited, as
+ * long as it does not grow.
  */
 export function checkDraft(
   input: unknown,
-  pictureRules: { bucketPrefix: string | null }
+  rules: { bucketPrefix: string | null; savedTextLength?: number }
 ): { draft: StudentTestDraft } | { problem: string } {
   const parsed = studentTestSchema.safeParse(input);
   if (!parsed.success) return { problem: parsed.error.issues[0]?.message ?? "That test is not valid." };
@@ -161,7 +175,7 @@ export function checkDraft(
     const problem = ownQuestionProblem(item, index + 1);
     if (problem) return { problem };
 
-    if (item.imageUrl !== null && !isUploadedPicture(item.imageUrl, pictureRules.bucketPrefix)) {
+    if (item.imageUrl !== null && !isUploadedPicture(item.imageUrl, rules.bucketPrefix)) {
       return { problem: `Question ${index + 1}: add the picture with the upload button.` };
     }
 
@@ -170,6 +184,10 @@ export function checkDraft(
         ? { ...item, correctAnswer: encodeAnswerSet(item.options, decodeAnswerSet(item.correctAnswer)) }
         : item
     );
+  }
+
+  if (studentTestTextLength({ title: draft.title, items }) > Math.max(limits.maxTotalText, rules.savedTextLength ?? 0)) {
+    return { problem: "This test has too much text. Shorten some questions or explanations, or split it into two tests." };
   }
 
   return { draft: { ...draft, items } };
@@ -198,6 +216,42 @@ export function bankIdsOf(items: readonly StudentTestItem[]): string[] {
 /** Whether a bank question can go on a student's paper: in the bank, ready, and marked without the AI marker. */
 export function isPickable(question: BankQuestion | undefined): question is BankQuestion {
   return !!question && question.status === "ready" && question.type !== "open-ended";
+}
+
+/**
+ * The bank questions a search in the picker finds, as a student sees them: in
+ * the site language where they have a translation, and without answers. The
+ * words are looked for in the text that is shown, and in the question's own
+ * text as well, which a student may know it by.
+ */
+export function bankForPicking(
+  questions: readonly BankQuestion[],
+  options: { search?: string; language?: SiteLanguage }
+): ExamQuestion[] {
+  const { search, language } = options;
+  return questions
+    .filter((question) => question.passageId === null)
+    .map((question) => ({ question, shown: localizeQuestion(question, language) }))
+    .filter(
+      ({ question, shown }) => !search || containsText(shown.prompt, search) || containsText(question.prompt, search)
+    )
+    .map(({ shown }) => toExamQuestion(shown));
+}
+
+/** The picks of these tests as their owner sees them; null for one the bank no longer has ready. */
+export function shownPicks(
+  ids: Iterable<string>,
+  bank: ReadonlyMap<string, BankQuestion>,
+  language: SiteLanguage | undefined
+): Record<string, ExamQuestion | null> {
+  const picks: Record<string, ExamQuestion | null> = {};
+  for (const id of ids) {
+    const question = bank.get(id);
+    // Null when the bank no longer has it ready: the builder says so, and
+    // sitting leaves it out.
+    picks[id] = isPickable(question) ? toExamQuestion(localizeQuestion(question, language)) : null;
+  }
+  return picks;
 }
 
 /**

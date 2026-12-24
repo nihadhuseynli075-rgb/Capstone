@@ -4,7 +4,7 @@ import { useLanguage } from "../../lib/i18n";
 import { useAuth } from "../auth/AuthContext";
 import { Field, focusFirstError } from "../auth/AuthLayout";
 import { emailProblem } from "../auth/authValidation";
-import { emailProblemText, errorText, fill } from "./profileText";
+import { emailProblemText, errorText, fill, type Message } from "./profileText";
 import { useProfile } from "./ProfileContext";
 
 /**
@@ -26,7 +26,7 @@ import { useProfile } from "./ProfileContext";
  */
 export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: boolean }) {
   const { t } = useLanguage();
-  const { user, updateEmail, refreshUser } = useAuth();
+  const { user, updateEmail, refreshUser, redirectResult, clearRedirectResult } = useAuth();
   // The profile row mirrors the account's address, so it is asked again when that moves.
   const { reload, noteSignInEnded } = useProfile();
 
@@ -37,8 +37,8 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
   userRef.current = user;
 
   const [value, setValue] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [error, setError] = useState<Message | null>(null);
+  const [notice, setNotice] = useState<({ ok: boolean } & Message) | null>(null);
   const [saving, setSaving] = useState(false);
   // Read by the focus check, which must not start while a request it could
   // collide with is under way.
@@ -75,23 +75,31 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
     waitingFor.current = pending;
 
     if (was && !pending && user && user.email.toLowerCase() === was.toLowerCase()) {
-      setNotice({ ok: true, text: fill(t("profile.emailChanged"), { email: user.email }) });
+      setNotice({ ok: true, text: (t) => fill(t("profile.emailChanged"), { email: user.email }) });
     }
-  }, [pending, user, t]);
+  }, [pending, user]);
+
+  // Back from the first of the two links a change of address sends: said here,
+  // where the change is, or it would look as if nothing had come of it.
+  useEffect(() => {
+    if (redirectResult?.notice !== "other-link-next") return;
+    setNotice({ ok: true, text: (t) => t("auth.otherLinkNext") });
+    clearRedirectResult();
+  }, [redirectResult, clearRedirectResult]);
 
   /**
-   * Asks Supabase for the change: what it did, the sentence to show when it
+   * Asks Supabase for the change: what it did, the message to show when it
    * refused, or null when the sign-in has ended, which the page says at the
    * top (see noteSignInEnded).
    */
-  async function request(address: string): Promise<{ applied: boolean } | string | null> {
+  async function request(address: string): Promise<{ applied: boolean } | Message | null> {
     try {
       return await updateEmail(address);
     } catch (cause) {
       if (noteSignInEnded(cause)) return null;
       // "validation_failed" is Supabase's catch-all, and on this form it can
       // only mean the address.
-      return errorText(cause, t, { validation_failed: "profile.errEmailInvalid" });
+      return { text: (t) => errorText(cause, t, { validation_failed: "profile.errEmailInvalid" }) };
     }
   }
 
@@ -102,13 +110,13 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
     const address = value.trim();
     const problem = emailProblem(address);
     if (problem) {
-      setError(emailProblemText(problem, t));
+      setError({ text: (t) => emailProblemText(problem, t) });
       focusFirstError("profile-new-email");
       return;
     }
 
     if (user && address.toLowerCase() === user.email.toLowerCase()) {
-      setError(t("profile.emailSame"));
+      setError({ text: (t) => t("profile.emailSame") });
       focusFirstError("profile-new-email");
       return;
     }
@@ -122,7 +130,7 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
 
     if (result === null) return;
 
-    if (typeof result === "string") {
+    if ("text" in result) {
       setError(result);
       focusFirstError("profile-new-email");
       return;
@@ -133,7 +141,7 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
     // A project with confirmation switched off applies the change at once.
     if (result.applied) {
       reload();
-      setNotice({ ok: true, text: fill(t("profile.emailChanged"), { email: address }) });
+      setNotice({ ok: true, text: (t) => fill(t("profile.emailChanged"), { email: address }) });
     }
     // Otherwise the account now lists the waiting address, and the notice
     // above the form is what says so.
@@ -163,7 +171,7 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
       // Nothing is waiting any more: the change went through, so send nothing
       // and say so rather than claiming a link was sent.
       if (latest && latest.email.toLowerCase() === pending.toLowerCase()) {
-        setNotice({ ok: true, text: fill(t("profile.emailChanged"), { email: latest.email }) });
+        setNotice({ ok: true, text: (t) => fill(t("profile.emailChanged"), { email: latest.email }) });
       }
       return;
     }
@@ -175,9 +183,9 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
     if (result === null) return;
 
     setNotice(
-      typeof result === "string"
-        ? { ok: false, text: result }
-        : { ok: true, text: fill(t("profile.emailResent"), { email: stillWaiting }) }
+      "text" in result
+        ? { ok: false, text: result.text }
+        : { ok: true, text: (t) => fill(t("profile.emailResent"), { email: stillWaiting }) }
     );
   }
 
@@ -189,7 +197,7 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
 
       {notice && (
         <p className={notice.ok ? "success-banner" : "error-banner"} role={notice.ok ? "status" : "alert"}>
-          {notice.text}
+          {notice.text(t)}
         </p>
       )}
 
@@ -227,7 +235,7 @@ export function EmailPanel({ email, googleOnly }: { email: string; googleOnly: b
               inputMode="email"
               placeholder="you@example.com"
               value={value}
-              error={error}
+              error={error?.text(t)}
               hint={pending ? t("profile.emailPendingFix") : t("profile.emailHint")}
               disabled={saving}
               onChange={(event) => {

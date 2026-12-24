@@ -13,6 +13,7 @@ import {
   IconTest
 } from "../components/icons";
 import { Wordmark } from "../lib/brand";
+import { hasOpenPaper } from "../lib/examSession";
 import { applyTheme, useTheme } from "../lib/theme";
 import { contactAddress } from "../lib/legalText";
 import { LanguageScope, useLanguage, usePinnedLanguage, type TranslationKey } from "../lib/i18n";
@@ -22,6 +23,7 @@ import { AuthProvider, useAuth } from "../features/auth/AuthContext";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
+import { SignInUnchecked } from "../features/auth/SignInUnchecked";
 import { currentRoute, signInRoute } from "../features/auth/returnPath";
 import { useHistoryClaim } from "../features/auth/useHistoryClaim";
 
@@ -38,7 +40,7 @@ import { NotFoundPage } from "../pages/NotFoundPage";
 import { ProfilePage } from "../pages/ProfilePage";
 import { TestBuilderPage } from "../pages/TestBuilderPage";
 
-import { navigate, navigateAway, replaceRoute, useRoute } from "./router";
+import { mayLeave, navigate, navigateAsked, navigateAway, replaceRoute, useRoute } from "./router";
 import { useRouteFocus } from "./useRouteFocus";
 
 /*
@@ -64,7 +66,7 @@ const ResultsPage = lazy(() => import("../pages/ResultsPage").then((module) => (
 
 
 
-function AccountMenu() {
+function AccountMenu({ onChosen }: { onChosen: () => void }) {
   const { t } = useLanguage();
 
   const {
@@ -223,6 +225,7 @@ function AccountMenu() {
             className="account-item"
             onClick={() => {
               setOpen(false);
+              onChosen();
               navigate("/profile");
             }}
           >
@@ -236,6 +239,7 @@ function AccountMenu() {
             className="account-item"
             onClick={() => {
               setOpen(false);
+              onChosen();
               navigate("/friends");
             }}
           >
@@ -248,10 +252,20 @@ function AccountMenu() {
             className="account-item danger"
             onClick={async () => {
               setOpen(false);
+              onChosen();
+
+              // Signing out deletes the test in progress and whatever the
+              // page has not saved, so it asks first, like every other way out.
+              if (hasOpenPaper()) {
+                if (!window.confirm(t("exam.signOutConfirm"))) return;
+                if (currentRoute() !== "/exam" && !mayLeave("/")) return;
+              } else if (!mayLeave("/")) {
+                return;
+              }
 
               await signOut();
 
-              navigate("/");
+              navigateAsked("/");
             }}
           >
             <IconSignOut />
@@ -355,6 +369,7 @@ function Shell() {
   const {
     ready,
     user,
+    signInUnchecked,
     passwordRecovery,
     ageStatus
   } = useAuth();
@@ -501,6 +516,10 @@ function Shell() {
   }
 
 
+  // The admin dashboard has a sign-in of its own, and the two legal pages need none.
+  if (signInUnchecked && path !== "/privacy" && path !== "/terms" && !adminPage) return <SignInUnchecked />;
+
+
   if (!user && refusedAt === path) {
     return <TooYoungNotice onContinue={() => setRefusedAt(null)} />;
   }
@@ -542,6 +561,16 @@ function Shell() {
   const isExam =
     path === "/exam";
 
+  // The phone's menu folds as something in it is chosen, the page already on
+  // screen included, which changes no address (see the effect above). Focus
+  // goes back to its button rather than being lost with the menu; a page that
+  // is newly opened then takes it for its heading.
+  function closeNav() {
+    if (!navOpen) return;
+    setNavOpen(false);
+    navToggleRef.current?.focus();
+  }
+
   const navItems: Array<{ path: string; label: TranslationKey; active: boolean; icon: () => JSX.Element }> = [
     { path: "/", label: user ? "nav.dashboard" : "nav.home", active: path === "/", icon: IconHome },
     { path: "/build", label: "nav.newTest", active: path === "/build", icon: IconTest },
@@ -567,8 +596,10 @@ function Shell() {
       return <ExamPage />;
     }
 
+    // Drawn afresh for each account, so that one student's tests never show
+    // under the next one's name while theirs are on the way.
     if (path === "/history") {
-      return <HistoryPage />;
+      return <HistoryPage key={user?.id ?? "guest"} />;
     }
 
     if (path === "/friends") {
@@ -616,7 +647,7 @@ function Shell() {
       return <LegalPage kind={path === "/privacy" ? "privacy" : "terms"} />;
     }
 
-    return <MainPage />;
+    return <MainPage key={user?.id ?? "guest"} />;
   }
 
 
@@ -635,6 +666,7 @@ function Shell() {
           className="brand-link"
           aria-label="Exampeak"
           onClick={(event) => {
+            closeNav();
             // During a test the exam page's guard asks first (see
             // setLeaveGuard), before the address changes, so "stay" leaves
             // the history untouched.
@@ -705,9 +737,10 @@ function Shell() {
                 type="button"
                 className="ghost-button"
                 aria-current={item.active ? "page" : undefined}
-                onClick={() =>
-                  navigate(item.path)
-                }
+                onClick={() => {
+                  closeNav();
+                  navigate(item.path);
+                }}
               >
                 {/* Shown on a phone only, where the links are a list of rows. */}
                 <span className="nav-icon"><item.icon /></span>
@@ -715,7 +748,7 @@ function Shell() {
               </button>
             ))}
 
-            <AccountMenu />
+            <AccountMenu onChosen={closeNav} />
           </nav>
         )}
 

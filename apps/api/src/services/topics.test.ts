@@ -47,7 +47,7 @@ describe("topic names", () => {
   // Typed in the admin form, made into an id there, and named from the id.
   test("a topic typed in Azerbaijani or Russian reads as it was typed", () => {
     const math = subjects.find((subject) => subject.id === "math")!.topics;
-    assert.equal(topicName("math", topicIdFor("Həndəsə", math)), "Həndəsə");
+    assert.equal(topicName("math", topicIdFor("Üçbucaqlar", math)), "Üçbucaqlar");
     assert.equal(topicName("math", topicIdFor("Тригонометрия", math)), "Тригонометрия");
     assert.equal(topicName("math", topicIdFor("Kvadrat tənliklər", math)), "Kvadrat Tənliklər");
     assert.equal(topicName("math", topicIdFor("İkinci dərəcəli funksiya", math)), "İkinci Dərəcəli Funksiya");

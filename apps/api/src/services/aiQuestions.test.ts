@@ -51,10 +51,28 @@ describe("an AI-written question as a draft", () => {
     assert.deepEqual(Object.keys(draft.translations), ["ru"]);
   });
 
+  test("one written in formula code is refused, and a translation that is, left out", () => {
+    assert.equal(toDraft(raw("Find \\(x\\)"), request), null);
+    assert.equal(toDraft({ ...raw("Q?"), options: ["$\\frac{1}{2}$", "2", "3", "4", "5"] }, request), null);
+    assert.equal(toDraft({ ...raw("Q?"), explanation: "\\sqrt{4}" }, request), null);
+    const draft = toDraft({ ...raw("Q?"), az: wording("$\\frac{1}{2}$", ["1", "2", "3", "4", "5"]) }, request) as QuestionDraft;
+    assert.deepEqual(Object.keys(draft.translations), ["ru"]);
+    // Two prices, and a set difference without a command, are ordinary text.
+    assert.ok(toDraft(raw("A pen is $2 and a book is $5."), request));
+    assert.ok(toDraft(raw("Find A \\ B"), request));
+  });
+
   test("a subject kept in one language is never translated", () => {
     const draft = toDraft(raw("Q?"), { ...request, subjectId: "english", topicId: "grammar" }) as QuestionDraft;
     assert.deepEqual(draft.translations, {});
     assert.doesNotMatch(JSON.stringify(questionsSchema("multiple-choice", false)), /"ru"/);
+  });
+
+  test("a translated short answer that is the same answer is not kept beside the main one", () => {
+    const short = (answer: string) => ({ prompt: "P", shortAnswer: answer, explanation: "E" });
+    const draft = toDraft({ ...short("26 cm"), ru: short("26 см"), az: short("27 sm") }, { ...request, type: "short-answer" }) as QuestionDraft;
+    assert.equal(draft.translations.ru?.correctAnswer, undefined);
+    assert.equal(draft.translations.az?.correctAnswer, "27 sm");
   });
 
   test("a short answer may be worded differently in each language", () => {
@@ -87,8 +105,8 @@ describe("the check made without the key", () => {
 
 describe("writing questions", () => {
   const bank = [
-    { type: "multiple-choice", difficulty: "easy", prompt: "Old one?", options: ["a", "b"], correctAnswer: "a" },
-    { type: "multiple-choice", difficulty: "hard", prompt: "With a picture", options: ["a", "b"], correctAnswer: "a", imageUrl: "https://x/y.png" }
+    { status: "ready", type: "multiple-choice", difficulty: "easy", prompt: "Old one?", options: ["a", "b"], correctAnswer: "a" },
+    { status: "ready", type: "multiple-choice", difficulty: "hard", prompt: "With a picture", options: ["a", "b"], correctAnswer: "a", imageUrl: "https://x/y.png" }
   ] as BankQuestion[];
 
   function client(questions: unknown[], check: unknown | Error): OpenAiClient {
@@ -141,5 +159,18 @@ describe("writing questions", () => {
     assert.match(text, /Old one\?/);
     assert.doesNotMatch(text, /With a picture/);
     assert.match(text, /<admin_note>\nabout trains/);
+  });
+
+  test("takes only checked questions no AI wrote as the examples; the rest are only not to be repeated", () => {
+    const question = (prompt: string, status: string, source: string | null) => ({ ...bank[0], prompt, status, source }) as BankQuestion;
+    const drafts = [question("Unchecked?", "draft", null), question("By AI?", "ready", "AI-generated")];
+    const examples = (text: string) => text.split("Already in the bank")[0];
+
+    const mixed = writeText(request, [...drafts, question("From a paper?", "ready", "DİM")]);
+    assert.match(examples(mixed), /From a paper\?/);
+    assert.doesNotMatch(examples(mixed), /Unchecked|By AI/);
+
+    const none = writeText(request, drafts);
+    assert.match(none, /Already in the bank, not to be repeated:[\s\S]*Unchecked\?[\s\S]*By AI\?/);
   });
 });

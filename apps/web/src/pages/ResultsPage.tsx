@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { AttemptComparison, QuestionReview, TopicPerformance } from "@grade9/shared";
+import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
+import type { AttemptComparison, QuestionReview, ReviewPassage, TopicPerformance } from "@grade9/shared";
 import { countsForProgress, fullMockSector, readableAnswer, subjectsCovered } from "@grade9/shared";
 import { navigate, replaceRoute } from "../app/router";
 import { useAuth } from "../features/auth/AuthContext";
 import { SignInAgainButton } from "../features/auth/SignInAgainButton";
+import { SignInToSeeTests } from "../features/auth/SignInToSeeTests";
 import { fill } from "../features/friends/fill";
 import { needsSignInAgain } from "../features/profile/profileText";
 import { loadLastResult } from "../lib/examSession";
 import { formatPercent, useLanguage, type TranslationKey } from "../lib/i18n";
 import { difficultyLabel, subjectLabel, testErrorText, topicLabel } from "../lib/testText";
+import { lettersLang, questionLang, subjectLang } from "../lib/textLang";
 import { ApiError } from "../services/apiClient";
 import {
   claimedHistoryVersion,
@@ -18,8 +20,9 @@ import {
   subscribeToClaimedHistory
 } from "../services/testsApi";
 import { MathText } from "../components/MathText";
-import { PromptText } from "../components/PromptText";
-import { AskAi } from "../features/studentTests/AskAi";
+import { PassageText, PromptText } from "../components/PromptText";
+import { QuestionImage } from "../components/QuestionImage";
+import { AskAi, WrittenFeedback } from "../features/studentTests/AskAi";
 import { ReportQuestion } from "../features/studentTests/ReportQuestion";
 
 /**
@@ -46,6 +49,8 @@ interface ResultView {
   topicBreakdown: TopicPerformance[];
   reviews: QuestionReview[];
   comparison: AttemptComparison | null;
+  /** The reading texts, each with the positions of its questions. */
+  passages: ReviewPassage[];
   /** Questions the student has reported already, by position. */
   reportedPositions: number[];
   /** A student-made test's own title, said in the heading instead of the subject. */
@@ -72,6 +77,15 @@ function breakdownFromReviews(reviews: QuestionReview[]): TopicPerformance[] {
   }
 
   return [...topics.values()];
+}
+
+/** The texts as they can be shown: a result kept in the tab, or from an older API, may have none. */
+function readPassages(value: unknown): ReviewPassage[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is ReviewPassage =>
+      typeof item?.title === "string" && typeof item?.body === "string" && Array.isArray(item?.positions)
+  );
 }
 
 function formatDuration(seconds: number, t: (key: TranslationKey) => string): string {
@@ -136,6 +150,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
   const [view, setView] = useState<ResultView | null>(null);
   // The failure rather than its sentence, so it is shown in the current language.
   const [error, setError] = useState<unknown>(null);
+  const [retries, setRetries] = useState(0);
   // Set while the API says the result is still being saved (see STILL_SAVING_RETRY_MS).
   const [stillSaving, setStillSaving] = useState(false);
   const [showOnlyMistakes, setShowOnlyMistakes] = useState(false);
@@ -184,6 +199,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               topicBreakdown: breakdownFromReviews(attempt.reviews),
               reviews: attempt.reviews,
               comparison: null,
+              passages: readPassages(attempt.passages),
               reportedPositions: attempt.reportedPositions ?? [],
               testTitle: attempt.studentTest?.title ?? null
             });
@@ -245,19 +261,25 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
       topicBreakdown: stored.topicBreakdown,
       reviews: stored.reviews,
       comparison: stored.comparison,
+      passages: readPassages(stored.passages),
       // Just handed in: nothing reported yet. One reported since, from this
       // page, says so in its own place until the page is opened again.
       reportedPositions: [],
       testTitle: typeof stored.studentTestTitle === "string" ? stored.studentTestTitle : null
     });
-  }, [attemptId, ready, user?.id]);
+  }, [attemptId, ready, user?.id, retries]);
 
   // Keep the original question number attached, so filtering to mistakes still
-  // says "Q4" rather than renumbering what is left.
-  const visibleReviews = useMemo(() => {
+  // says "Q4" rather than renumbering what is left. The rest are hidden, not
+  // taken off the page: a report being written on one of them was lost.
+  const reviews = useMemo(() => {
     if (!view) return [];
-    const numbered = view.reviews.map((review, index) => ({ review, number: index + 1 }));
-    return showOnlyMistakes ? numbered.filter((item) => isMistake(item.review)) : numbered;
+    return view.reviews.map((review, index) => ({
+      review,
+      number: index + 1,
+      hidden: showOnlyMistakes && !isMistake(review),
+      passage: view.passages.find((item) => item.positions.includes(review.position ?? -1)) ?? null
+    }));
   }, [view, showOnlyMistakes]);
 
   if (error !== null) {
@@ -268,8 +290,26 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
             A sign-in that has ended said "sign in again" with nothing to
             press, so it comes with the way to do it, as on the friends page. */}
         <p className="error-banner" role="alert">
-          {testErrorText(error, t, "test.errNotSubmitted")} {needsSignInAgain(error) && <SignInAgainButton />}
+          {testErrorText(error, t, "test.errNotSubmitted")}{" "}
+          {needsSignInAgain(error) ? (
+            <SignInAgainButton />
+          ) : (
+            error instanceof ApiError &&
+            (error.status === 0 || error.status >= 500) && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  setError(null);
+                  setRetries((count) => count + 1);
+                }}
+              >
+                {t("profile.retry")}
+              </button>
+            )
+          )}
         </p>
+        <SignInToSeeTests />
         <button type="button" className="ghost-button" onClick={() => navigate("/history")}>
           {t("results.backToHistory")}
         </button>
@@ -424,8 +464,12 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
         {view.aiExplain && mistakeCount > 0 && <p className="ask-ai-note">{t("ai.hint")}</p>}
 
         <ol className="review-list">
-          {visibleReviews.map(({ review, number }) => (
-            <li key={review.questionId} className={`review ${verdictOf(review).tone}`}>
+          {reviews.map(({ review, number, hidden, passage }, index) => (
+            <Fragment key={review.questionId}>
+            {passage && reviews.findIndex((item) => item.passage === passage) === index && (
+              <PassageAbove passage={passage} about={reviews.filter((item) => item.passage === passage)} />
+            )}
+            <li hidden={hidden} className={`review ${verdictOf(review).tone}`}>
               <div className="review-top">
                 <span className="review-index">{fill(t("results.questionNumber"), { n: String(number) })}</span>
                 <span className="review-marks">
@@ -439,12 +483,12 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               {/* The question, the answers and the explanation are the paper's
                   own text, kept from when it was served, and are not translated. */}
               <p className="review-prompt">
-                <PromptText prompt={review.prompt} part="lead" />
+                <PromptText prompt={review.prompt} part="lead" subjectId={review.subjectId} lang={questionLang(review.subjectId, review.prompt, language)} />
               </p>
-              <PromptText prompt={review.prompt} part="statements" />
+              <PromptText prompt={review.prompt} part="statements" subjectId={review.subjectId} lang={questionLang(review.subjectId, review.prompt, language)} />
 
               {review.imageUrl && (
-                <img className="question-image" src={review.imageUrl} alt={t("exam.diagram")} />
+                <QuestionImage src={review.imageUrl} />
               )}
 
               <div className="review-answers">
@@ -460,6 +504,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
                           ? "answer-correct"
                           : "answer-wrong"
                     }
+                    lang={review.studentAnswer.trim().length > 0 ? questionLang(review.subjectId, review.studentAnswer, language) : undefined}
                   >
                     {/* A question with several right answers keeps its choices
                         as a list; it is read out one option after another. */}
@@ -473,7 +518,10 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
                     <span className="review-label">
                       {review.type === "open-ended" ? t("results.markerLookedFor") : t("results.correctAnswer")}
                     </span>
-                    <span className={review.type === "open-ended" ? "written-answer-text" : "answer-correct"}>
+                    <span
+                      className={review.type === "open-ended" ? "written-answer-text" : "answer-correct"}
+                      lang={questionLang(review.subjectId, review.correctAnswer, language)}
+                    >
                       <AnswerText type={review.type} subjectId={review.subjectId} text={readableAnswer(review.type, review.correctAnswer)} />
                     </span>
                   </p>
@@ -481,10 +529,11 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               </div>
 
               {review.feedback && (
-                <p className="review-feedback">
+                <div className="review-feedback">
                   <strong>{t("results.feedback")} </strong>
-                  {review.feedback}
-                </p>
+                  <WrittenFeedback text={review.feedback} subjectId={review.subjectId} />
+                  <span className="review-feedback-note">{t("results.feedbackNote")}</span>
+                </div>
               )}
 
               {review.counted === false && (
@@ -494,7 +543,9 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               {review.explanation.trim().length > 0 && (
                 <p className="review-explanation">
                   <strong>{t("results.why")} </strong>
-                  <MathText text={review.explanation} subjectId={review.subjectId} />
+                  <span lang={lettersLang(review.explanation, language)}>
+                    <MathText text={review.explanation} subjectId={review.subjectId} />
+                  </span>
                 </p>
               )}
 
@@ -517,21 +568,59 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
                 />
               )}
             </li>
+            </Fragment>
           ))}
         </ol>
 
-        {visibleReviews.length === 0 && <p className="empty-note">{t("results.noMistakes")}</p>}
+        {reviews.every((item) => item.hidden) && <p className="empty-note">{t("results.noMistakes")}</p>}
       </section>
 
       <div className="exam-actions">
         <button type="button" className="ghost-button" onClick={() => navigate("/history")}>
           {t("main.history")}
         </button>
-        <button type="button" className="primary-button" onClick={() => navigate("/build")}>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => navigate(view.subjectId ? `/build?subject=${encodeURIComponent(view.subjectId)}` : "/build")}
+        >
           {t("results.another")}
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * A reading text above the first question about it, folded: a mistake could
+ * not be checked without the text, which was nowhere on the page. Hidden with
+ * its questions when none of them is a mistake and only mistakes are shown.
+ */
+function PassageAbove({
+  passage,
+  about
+}: {
+  passage: ReviewPassage;
+  about: Array<{ review: QuestionReview; number: number; hidden: boolean }>;
+}) {
+  const { t } = useLanguage();
+  const first = about[0].number;
+  const last = about[about.length - 1].number;
+  const lang = subjectLang(about[0].review.subjectId);
+  return (
+    <li className="review-passage" hidden={about.every((item) => item.hidden)}>
+      <details>
+        <summary>
+          {first === last
+            ? fill(t("exam.passageOne"), { n: String(first) })
+            : fill(t("exam.passageRange"), { first: String(first), last: String(last) })}
+          : <span lang={lang}>{passage.title}</span>
+        </summary>
+        <div className="review-passage-body" lang={lang}>
+          <PassageText body={passage.body} />
+        </div>
+      </details>
+    </li>
   );
 }
 

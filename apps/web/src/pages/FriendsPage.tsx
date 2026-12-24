@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { navigate, useRouteParam } from "../app/router";
 import { useAuth } from "../features/auth/AuthContext";
 import { SignInAgainButton } from "../features/auth/SignInAgainButton";
-import { signInRoute } from "../features/auth/returnPath";
+import { currentRoute, signInRoute } from "../features/auth/returnPath";
 import { AddFriendPanel } from "../features/friends/AddFriendPanel";
 import { FriendsList } from "../features/friends/FriendsList";
 import { RequestsPanel } from "../features/friends/RequestsPanel";
@@ -36,8 +36,28 @@ const TABS: Array<{ id: FriendsTab; label: TranslationKey }> = [
  */
 function FriendsTabs({ current }: { current: FriendsTab }) {
   const { t } = useLanguage();
+  const open = (tab: FriendsTab) => navigate(tab === "friends" ? "/friends" : `/friends?tab=${tab}`);
+
+  /** Left and Right step through the tabs (wrapping), Home and End jump to the ends. */
+  function handleKey(event: KeyboardEvent<HTMLDivElement>) {
+    const index = TABS.findIndex((tab) => tab.id === current);
+    const moves: Record<string, number> = {
+      ArrowRight: (index + 1) % TABS.length,
+      ArrowLeft: (index - 1 + TABS.length) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1
+    };
+    const nextIndex = moves[event.key];
+    if (nextIndex === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    event.preventDefault();
+    const next = TABS[nextIndex].id;
+    open(next);
+    window.requestAnimationFrame(() => document.getElementById(`friends-tab-${next}`)?.focus());
+  }
+
   return (
-    <div className="friends-tabs" role="tablist" aria-label={t("mytests.tabsLabel")}>
+    <div className="friends-tabs" role="tablist" aria-label={t("mytests.tabsLabel")} onKeyDown={handleKey}>
       {TABS.map((tab) => (
         <button
           key={tab.id}
@@ -45,8 +65,10 @@ function FriendsTabs({ current }: { current: FriendsTab }) {
           role="tab"
           id={`friends-tab-${tab.id}`}
           aria-selected={current === tab.id}
+          aria-controls={current === tab.id ? "friends-panel" : undefined}
+          tabIndex={current === tab.id ? 0 : -1}
           className={`friends-tab${current === tab.id ? " active" : ""}`}
-          onClick={() => navigate(tab.id === "friends" ? "/friends" : `/friends?tab=${tab.id}`)}
+          onClick={() => open(tab.id)}
         >
           {t(tab.label)}
         </button>
@@ -119,7 +141,7 @@ export function FriendsPage() {
           <p className="panel-hint">{configured ? t("friends.signedOut") : t("settings.notConfigured")}</p>
           {configured && (
             <div className="settings-actions">
-              <a className="primary-button" href={`#${signInRoute("login", "/friends")}`}>
+              <a className="primary-button" href={`#${signInRoute("login", currentRoute())}`}>
                 {t("nav.signIn")}
               </a>
             </div>
@@ -134,7 +156,7 @@ export function FriendsPage() {
       <div className="stack">
         {heading}
         <FriendsTabs current={tab} />
-        <div role="tabpanel" aria-labelledby={`friends-tab-${tab}`}>
+        <div role="tabpanel" id="friends-panel" aria-labelledby={`friends-tab-${tab}`}>
           {tab === "mine" ? <MyTestsPanel /> : <CommunityPanel />}
         </div>
       </div>
@@ -162,67 +184,69 @@ export function FriendsPage() {
       {heading}
       <FriendsTabs current="friends" />
 
-      {status === "loading" && !overview && (
-        <p className="panel-hint" role="status">
-          {t("friends.loading")}
-        </p>
-      )}
+      <div className="stack" role="tabpanel" id="friends-panel" aria-labelledby="friends-tab-friends">
+        {status === "loading" && !overview && (
+          <p className="panel-hint" role="status">
+            {t("friends.loading")}
+          </p>
+        )}
 
-      {status === "unavailable" && (
-        <p className="warning-banner" role="status">
-          {t("friends.unavailable")}
-        </p>
-      )}
+        {status === "unavailable" && (
+          <p className="warning-banner" role="status">
+            {t("friends.unavailable")}
+          </p>
+        )}
 
-      {showLoad && (
-        <p className="error-banner" role="alert">
-          {loadText}{" "}
-          {needsSignInAgain(error) ? (
-            <SignInAgainButton />
-          ) : (
-            <button type="button" className="link-button" onClick={() => void friends.reload()}>
-              {t("friends.retry")}
-            </button>
-          )}
-        </p>
-      )}
+        {showLoad && (
+          <p className="error-banner" role="alert">
+            {loadText}{" "}
+            {needsSignInAgain(error) ? (
+              <SignInAgainButton />
+            ) : (
+              <button type="button" className="link-button" onClick={() => void friends.reload()}>
+                {t("friends.retry")}
+              </button>
+            )}
+          </p>
+        )}
 
-      {showAction && (
-        <p className="error-banner" role="alert">
-          {actionText} {actionError !== null && needsSignInAgain(actionError.cause) && <SignInAgainButton />}
-        </p>
-      )}
+        {showAction && (
+          <p className="error-banner" role="alert">
+            {actionText} {actionError !== null && needsSignInAgain(actionError.cause) && <SignInAgainButton />}
+          </p>
+        )}
 
-      {overview && (
-        <>
-          <AddFriendPanel
-            onSend={send}
-            explain={friends.explain}
-            // Both only ever go up, so the sum moves whenever either does: an
-            // action here, or a read that found the lists changed elsewhere.
-            resetSignal={actionCount + friends.changedElsewhere}
-            // The field shows its own failure, but not one the page already
-            // says in a banner above it.
-            bannerText={showLoad ? loadText : showAction ? actionText : null}
-          />
+        {overview && (
+          <>
+            <AddFriendPanel
+              onSend={send}
+              explain={friends.explain}
+              // Both only ever go up, so the sum moves whenever either does: an
+              // action here, or a read that found the lists changed elsewhere.
+              resetSignal={actionCount + friends.changedElsewhere}
+              // The field shows its own failure, but not one the page already
+              // says in a banner above it.
+              bannerText={showLoad ? loadText : showAction ? actionText : null}
+            />
 
-          <RequestsPanel
-            incoming={overview.incoming}
-            outgoing={overview.outgoing}
-            busyId={busyId}
-            onAccept={(id) => void act(id, () => friends.accept(id))}
-            onDecline={(id) => void act(id, () => friends.decline(id))}
-            onCancel={(id) => void act(id, () => friends.cancel(id))}
-          />
+            <RequestsPanel
+              incoming={overview.incoming}
+              outgoing={overview.outgoing}
+              busyId={busyId}
+              onAccept={(id) => void act(id, () => friends.accept(id))}
+              onDecline={(id) => void act(id, () => friends.decline(id))}
+              onCancel={(id) => void act(id, () => friends.cancel(id))}
+            />
 
-          <FriendsList
-            friends={overview.friends}
-            me={overview.me}
-            busyId={busyId}
-            onRemove={(id) => act(id, () => friends.remove(id), "friends.error.friendGone")}
-          />
-        </>
-      )}
+            <FriendsList
+              friends={overview.friends}
+              me={overview.me}
+              busyId={busyId}
+              onRemove={(id) => act(id, () => friends.remove(id), "friends.error.friendGone")}
+            />
+          </>
+        )}
+      </div>
     </div>
   );
 }

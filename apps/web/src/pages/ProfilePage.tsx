@@ -12,7 +12,7 @@ import { useProfile } from "../features/profile/ProfileContext";
 import { AppearancePanel, LanguagePanel } from "../features/profile/PreferencePanels";
 import { SignInMethodsPanel } from "../features/profile/SignInMethodsPanel";
 import { SignInAgainButton } from "../features/auth/SignInAgainButton";
-import { errorText, passwordProblemText, redirectErrorText } from "../features/profile/profileText";
+import { errorText, passwordProblemText, redirectErrorText, type Message } from "../features/profile/profileText";
 import { formatDay, useLanguage } from "../lib/i18n";
 import "../styles/profile.css";
 
@@ -43,11 +43,18 @@ import "../styles/profile.css";
 export function ProfilePage() {
   const { t, language } = useLanguage();
   const { user, configured, updatePassword, redirectResult, clearRedirectResult } = useAuth();
-  const { profile, status, error, reload, signInEnded, signInEndedPresses } = useProfile();
+  const { profile, status, error, reload, signInEnded, signInEndedPresses, accountDeleted, clearAccountDeleted } = useProfile();
 
   // Kept here rather than read from the session, which is gone the moment
   // the account is: this page stays up to say it worked.
   const [deleted, setDeleted] = useState(false);
+  const justDeleted = accountDeleted && !user;
+
+  useEffect(() => {
+    if (!justDeleted) return;
+    setDeleted(true);
+    clearAccountDeleted();
+  }, [justDeleted, clearAccountDeleted]);
 
   // A press that finds the sign-in ended takes the student to the one message
   // saying so, at the top: the button pressed can be a long way down the page,
@@ -65,16 +72,16 @@ export function ProfilePage() {
   // Something that came back from a redirect failed while this student was
   // still signed in. Connecting Google says so on its own panel, so this is
   // everything else: an expired email link, most likely.
-  const [redirectError, setRedirectError] = useState<string | null>(null);
+  const [redirectError, setRedirectError] = useState<Message | null>(null);
 
   useEffect(() => {
     if (redirectResult?.error && redirectResult.intent !== "link") {
-      setRedirectError(redirectErrorText(redirectResult, t));
+      setRedirectError({ text: (t) => redirectErrorText(redirectResult, t) });
       clearRedirectResult();
     }
-  }, [redirectResult, clearRedirectResult, t]);
+  }, [redirectResult, clearRedirectResult]);
 
-  if (deleted) {
+  if ((deleted || justDeleted) && !user) {
     return (
       <div className="stack narrow">
         <section className="panel">
@@ -138,7 +145,7 @@ export function ProfilePage() {
 
       {redirectError && (
         <p className="error-banner" role="alert">
-          {redirectError}
+          {redirectError.text(t)}
         </p>
       )}
 
@@ -173,7 +180,7 @@ export function ProfilePage() {
       <EmailPanel email={email} googleOnly={googleOnly} />
       <SignInMethodsPanel />
       <PasswordPanel googleOnly={googleOnly} onSave={updatePassword} />
-      <DeleteAccountPanel email={email} editable={editable} onDeleted={() => setDeleted(true)} />
+      <DeleteAccountPanel email={email} editable={editable} />
     </ProfileLayout>
   );
 }
@@ -219,8 +226,8 @@ function PasswordPanel({
   const { noteSignInEnded } = useProfile();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState<{ password?: string; confirm?: string }>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ password?: Message; confirm?: Message }>({});
+  const [formError, setFormError] = useState<Message | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -228,8 +235,9 @@ function PasswordPanel({
     event.preventDefault();
 
     const problem = passwordProblem(password);
-    const passwordError = problem ? passwordProblemText(problem, t) : undefined;
-    const confirmError = password !== confirm ? t("profile.passwordMismatch") : undefined;
+    const passwordError: Message | undefined = problem ? { text: (t) => passwordProblemText(problem, t) } : undefined;
+    const confirmError: Message | undefined =
+      password !== confirm ? { text: (t) => t("profile.passwordMismatch") } : undefined;
 
     setErrors({ password: passwordError, confirm: confirmError });
     setFormError(null);
@@ -247,7 +255,7 @@ function PasswordPanel({
       setConfirm("");
     } catch (cause) {
       // A sign-in that has ended is said at the top of the page (see noteSignInEnded).
-      if (!noteSignInEnded(cause)) setFormError(errorText(cause, t));
+      if (!noteSignInEnded(cause)) setFormError({ text: (t) => errorText(cause, t) });
     } finally {
       setSaving(false);
     }
@@ -275,7 +283,7 @@ function PasswordPanel({
         )}
         {formError && (
           <p className="error-banner" role="alert">
-            {formError}
+            {formError.text(t)}
           </p>
         )}
 
@@ -284,7 +292,7 @@ function PasswordPanel({
           label={t("profile.newPassword")}
           autoComplete="new-password"
           value={password}
-          error={errors.password}
+          error={errors.password?.text(t)}
           hint={t("profile.passwordHint")}
           toggleLabels={toggleLabels}
           disabled={saving}
@@ -296,7 +304,7 @@ function PasswordPanel({
           label={t("profile.confirmPassword")}
           autoComplete="new-password"
           value={confirm}
-          error={errors.confirm}
+          error={errors.confirm?.text(t)}
           toggleLabels={toggleLabels}
           disabled={saving}
           onChange={(event) => setConfirm(event.target.value)}

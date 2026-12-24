@@ -22,8 +22,8 @@ Next session: **Sunday 29 November, 10:30am** (time zone not said on the call).
 - [x] ChatGPT: Explain with AI on the results page, Write with AI in the admin
       dashboard (saved as drafts), and marking written answers when its key is
       set. Off until `OPENAI_API_KEY` is set.
-- [x] **Run `supabase/migrations/0021_pause_custom_tests.sql`** (or
-      `run-all.sql`) on the live project, after deploying the API. Until then
+- [x] **Run `supabase/migrations/0021_pause_custom_tests.sql`** (this
+      file only, never `run-all.sql` again) on the live project, after deploying the API. Until then
       pausing says it is not available; everything else works. (Live, checked
       5 Dec 2026.)
 - [ ] **Gemini is for adults only.** Its terms (effective 23 Mar 2026) say the
@@ -75,8 +75,8 @@ Next session: **Wednesday 25 November, 4:00pm Nihad's time (Baku)**.
 - [x] Make a test, My tests, Everyone's tests, a friend's page, sitting a
       friend's test (`0020`, API, web in all three languages).
 - [x] Report a problem on every reviewed question; admin Reported questions tab.
-- [x] **Run `supabase/migrations/0020_student_tests_and_reports.sql`** (or
-      `run-all.sql`) on the live project, after deploying the API. (Live,
+- [x] **Run `supabase/migrations/0020_student_tests_and_reports.sql`** (this
+      file only, never `run-all.sql` again) on the live project, after deploying the API. (Live,
       checked 5 Dec 2026.)
 
 ### Nihad
@@ -190,7 +190,7 @@ checks the changes below and the admin redesign then.
 ### Nihad
 
 - [ ] **Run `supabase/migrations/0017_passages_and_multiple_answers.sql`** in
-      the Supabase SQL editor (or all of `run-all.sql`, now 0001-0017) before
+      the Supabase SQL editor (on the live project this file only, never `run-all.sql`) before
       using passages or multiple answers. Everything else works without it.
 - [ ] **Finish the workbook**: difficulties, translations, and these rows of the
       Questions sheet (header is row 1):
@@ -251,7 +251,7 @@ Next session: **Saturday 7 November, 5:00-5:30pm Nihad's time (Baku)**.
 - [x] A test the bank could not fill gets the time its questions are worth,
       not the full limit (5 Nov).
 - [ ] **Run `supabase/migrations/0016_definer_function_privileges.sql`** in the
-      Supabase SQL editor (or all of `run-all.sql`, now 0001-0016). It only
+      Supabase SQL editor (this file only, never `run-all.sql` again). It only
       stops the sign-up and username trigger functions being called directly.
 
 ## Session on 30 September 2026
@@ -276,7 +276,9 @@ Next session: **Saturday 3 October, 4:30pm Nihad's time (Baku)**, 30 minutes.
 ### Nihad
 
 - [ ] **Run `supabase/run-all.sql`** in the Supabase SQL editor (now 0001-0015),
-      then **`supabase/seeds/all-questions.sql`**. Both are safe to run again.
+      then **`supabase/seeds/all-questions.sql`**. For a new project only: on the
+      live one never run `run-all.sql` again, only the numbered files it has not
+      had yet (see the README).
       Don't run the old `maths-questions.sql` again: it would undo the new load.
 - [ ] **Check the questions** using
       [supabase/seeds/REVIEW.md](../supabase/seeds/REVIEW.md). It lists every
@@ -373,8 +375,8 @@ together and put a couple of real questions into it.
       `.env`, everything runs in memory and is lost on restart.
 - [ ] Run `supabase/migrations/0001_initial_schema.sql` in the Supabase SQL
       editor.
-- [ ] Run `supabase/migrations/0007_profiles_and_google.sql` too (or the whole
-      of `supabase/run-all.sql`). The profile page needs it for photos, and it
+- [ ] Run `supabase/migrations/0007_profiles_and_google.sql` too (on a new
+      project the whole of `supabase/run-all.sql`, once). The profile page needs it for photos, and it
       stops Google sign-ins from overwriting a name a student has changed.
 - [ ] Switch on Google sign-in: an OAuth client in Google Cloud, pasted into
       Supabase, plus the redirect URLs and "Allow manual linking". Steps are in

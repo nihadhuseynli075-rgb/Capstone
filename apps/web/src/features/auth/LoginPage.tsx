@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { replaceRoute, useRouteParam } from "../../app/router";
 import { useLanguage } from "../../lib/i18n";
-import { emailProblemText, errorText } from "../profile/profileText";
+import { emailProblemText, errorText, type Message } from "../profile/profileText";
 import { useAuth } from "./AuthContext";
 import { AuthDivider, AuthLayout, Field, PasswordField, focusFirstError } from "./AuthLayout";
 import { GoogleButton } from "./GoogleButton";
 import { signInRedirectErrorText } from "./authText";
 import { emailProblem } from "./authValidation";
-import { safeReturnPath, signInRoute } from "./returnPath";
+import type { AuthRedirectResult } from "./oauthRedirect";
+import { rememberTypedEmail, safeReturnPath, signInRoute } from "./returnPath";
 
 export function LoginPage() {
   const { t } = useLanguage();
@@ -18,8 +19,10 @@ export function LoginPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: Message; password?: Message }>({});
+  const [formError, setFormError] = useState<Message | null>(null);
+  // Good news from an email link that could not sign in here (see finishAuthRedirect).
+  const [notice, setNotice] = useState<AuthRedirectResult["notice"]>();
   const [submitting, setSubmitting] = useState(false);
 
   // Already signed in, or signed in from another tab: nothing to do here. The
@@ -35,19 +38,22 @@ export function LoginPage() {
   // the profile instead, so whatever reaches this page belongs on it.
   useEffect(() => {
     if (redirectResult?.error) {
-      setFormError(signInRedirectErrorText(redirectResult, t));
+      setFormError({ text: (t) => signInRedirectErrorText(redirectResult, t) });
+      clearRedirectResult();
+    } else if (redirectResult?.notice && !user) {
+      setNotice(redirectResult.notice);
       clearRedirectResult();
     }
-  }, [redirectResult, clearRedirectResult, t]);
+  }, [redirectResult, clearRedirectResult, user]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
 
     const problem = emailProblem(email);
-    const emailError = problem ? emailProblemText(problem, t) : undefined;
+    const emailError: Message | undefined = problem ? { text: (t) => emailProblemText(problem, t) } : undefined;
     // Sign-in deliberately does not check the password format. The rules may
     // have changed since the account was made, and the server is the authority.
-    const passwordError = password.length === 0 ? t("auth.enterPassword") : undefined;
+    const passwordError: Message | undefined = password.length === 0 ? { text: (t) => t("auth.enterPassword") } : undefined;
 
     setFieldErrors({ email: emailError, password: passwordError });
     if (emailError || passwordError) {
@@ -57,12 +63,13 @@ export function LoginPage() {
 
     setSubmitting(true);
     setFormError(null);
+    setNotice(undefined);
 
     try {
       await signIn({ email: email.trim(), password });
       replaceRoute(returnTo);
     } catch (cause) {
-      setFormError(errorText(cause, t));
+      setFormError({ text: (t) => errorText(cause, t) });
       setSubmitting(false);
     }
   }
@@ -89,9 +96,15 @@ export function LoginPage() {
         </p>
       )}
 
+      {notice && (
+        <p className="success-banner" role="status">
+          {t(notice === "email-confirmed" ? "auth.emailConfirmed" : "auth.otherLinkNext")}
+        </p>
+      )}
+
       {formError && (
         <p className="error-banner" role="alert">
-          {formError}
+          {formError.text(t)}
         </p>
       )}
 
@@ -108,7 +121,7 @@ export function LoginPage() {
           inputMode="email"
           placeholder="you@example.com"
           value={email}
-          error={fieldErrors.email}
+          error={fieldErrors.email?.text(t)}
           disabled={submitting || !configured}
           onChange={(event) => setEmail(event.target.value)}
         />
@@ -119,7 +132,7 @@ export function LoginPage() {
           autoComplete="current-password"
           placeholder={t("auth.passwordPlaceholder")}
           value={password}
-          error={fieldErrors.password}
+          error={fieldErrors.password?.text(t)}
           disabled={submitting || !configured}
           onChange={(event) => setPassword(event.target.value)}
         />
@@ -127,7 +140,11 @@ export function LoginPage() {
         {/* Without this a student with an email account who forgot the
             password was locked out of it for good. */}
         {configured && (
-          <a href="#/reset-password" className="auth-forgot">
+          <a
+            href={`#${signInRoute("reset-password", returnTo)}`}
+            className="auth-forgot"
+            onClick={() => rememberTypedEmail(email)}
+          >
             {t("auth.forgotPassword")}
           </a>
         )}

@@ -16,9 +16,12 @@ templates are built by `apps/web/src/lib/importTemplate.ts`.
 
 Either sheet, exported as **CSV UTF-8**, imports as it is. To bring another
 sheet into a layout, press **Copy instructions for AI** and give that text to an
-AI tool with your sheet and the template. Then delete the example rows (Source
-`Template example`; they are on a made-up paper, 01.01.2026 variant T, so they
-never overwrite a real question) and drop the file on Bulk import.
+AI tool with your sheet and the template. Then delete the example rows and drop
+the file on Bulk import. Example rows that are still in it (Source `Template
+example`, with the example's own question) are left out, and their row numbers
+are named. If Excel opens the template as one single column, download it **for
+Excel, with semicolons**: Excel expects those wherever the comma is the decimal
+mark (Azerbaijani and Russian Windows).
 
 **One passage, several questions.** Every question about the same text carries
 the same `Passage Title`. The text goes in `Passage / Text Related to the
@@ -38,12 +41,21 @@ that id instead, as before.
   it is a clean `A) ...` list, like `Answer Options`.
 - `Notes`, `Status` and `Official Source URL` are not imported.
 
+**Type** (English, Maths and Russian template). Blank for a choice question or a
+short answer. For a written answer write `open-ended` (`open answer`,
+`развёрнутый ответ` and `açıq cavab` work too) and put the marking guide in
+`Correct Answer`. When nothing says what kind of question a row is, there are no
+options and the answer reads like a marking guide, or is only a letter such as
+`C`, the row is kept as a draft.
+
 **Image.** A full `https://` link to the picture is used as the picture. Words
 are read as a note: a note that says the question has a picture (`picture`,
 `Original printed image`, `See embedded scan crop`, `diagram`) imports the
-question as a draft, "needs its picture", until the picture is attached in the
-admin form. A note that only says where the page was scanned (`Scans:
-05.04.2026 · C · p. 5`) or a maybe (`... (if present)`) is ignored. A file name
+question as "needs its picture", out of tests, until the picture is attached in
+the admin form or the form says that it needs none. Any other note (`Рис. 5`,
+`ŞƏKİL`, `yes`) counts the same. A note that only says where the page was scanned
+(`Scans: 05.04.2026 · C · p. 5`), a page number, a maybe (`... (if present)`) or
+a no (`no`, `none`, `-`, `нет`, `yox`) is ignored. A file name
 (`diagram1.png`) is still refused.
 
 **Correct Answer.** A letter followed by a note (`C — sentence 4`) is that
@@ -70,9 +82,14 @@ inside each other, so that a very deep one cannot crash the page. The same goes
 for options, explanations and tests students make; the test maker shows a
 preview as you type.
 
-**Dates** may be `05.04.2026`, `2026-04-05` or `12 April 2026`. In Excel, format
-the Date column as Text, or Excel rewrites it in its own date format when it
-saves the CSV.
+**Dates** may be `05.04.2026`, `05.04.26`, `2026-04-05` or `12 April 2026` (the
+month in English, Russian or Azerbaijani). In Excel, format the Date column as
+Text, or Excel rewrites it in its own date format when it saves the CSV.
+
+**Fractions and ratios in Excel.** Excel turns a typed `1/5` into a date
+(`01-May`) and `1:3` into a time (`01:03`). Format the answer and option columns
+as Text before typing. A maths row with such a value is kept as a draft that
+says so; a real date or time can be typed in the admin form.
 
 ## Columns
 
@@ -278,13 +295,24 @@ download for each sheet.
   (`DİM 05.04.2026, AZ sector, Variant C, Q37`), its paper year, and a key
   (`dim-2026-04-05-az-c:q37`). **Because of that key, sending the same sheet
   again updates the questions already in the bank rather than adding copies**,
-  so a sheet can be fixed and imported as often as needed. Without those
-  columns the old `source` column is used and a repeat of the same question text
-  is skipped, as before.
+  so a sheet can be fixed and imported as often as needed. A
+  question whose text and options are the same is also found in its paper when
+  its number has changed, or when the sector or variant is written another way
+  (a Russian `С` for an English `C`, `Azerbaijani` for `AZ`). Without those columns the old `source`
+  column is used and a repeat of the same question text is skipped, as before.
+  A row that names its paper but has no usable key is named in the result.
 - `Answer Options (full)` fills the options only when `A` to `E` are empty and
   the text is a clean list (`A) …` on separate lines, starting at A). It also
   tells a written answer (`Yazılı açıq cavab`, `open-ended`) and a short answer
   from a multiple choice question.
+
+**What an update changes.** Only the cells that are filled in. A blank cell
+leaves what is in the bank: the picture, the translations, the explanation, the
+difficulty and the marks added in the admin form stay. A filled cell wins over
+the form, so the page first lists every value that would change and saves
+nothing until you say so. A question that is already in the bank without a key
+(or with the seed files' key) is found by its text and gets the key. A key that
+belongs to a question of another subject is reported and nothing is changed.
 
 **Drafts.** The Bulk import page keeps a row that is not finished yet as a
 **draft** (shown in the admin list, never put in a test) instead of skipping
@@ -311,7 +339,10 @@ has no text on its row becomes a draft ("passage 05-P1 not in the bank yet;
 import the Reading texts sheet"), because it cannot be answered without it. A
 Reading texts sheet with no subject column is saved as Azerbaijani, English or
 Russian by reading the text itself; a passage already in the bank keeps its
-subject.
+subject. A `Passage ID` that another paper or subject already uses is not
+replaced: its questions become drafts that say so, and the text needs an ID of
+its own. A row with a text but no title or ID, or with a different text under
+the same title, is kept as a draft too.
 
 **Several correct answers.** Put `multiple-select` (or `multi`, `select-all`,
 `multiple answers`) in the `type` column and list the letters in

@@ -118,7 +118,11 @@ function exampleText(question: BankQuestion): string {
 export function writeText(request: AiQuestionRequest, bank: BankQuestion[]): string {
   // One with a picture or a passage cannot be understood without it.
   const usable = bank.filter((question) => !question.imageUrl && !question.passageId && question.type !== "open-ended");
-  const alike = [...usable].sort(
+  // Only what an admin has checked and no AI wrote is a model to follow: the
+  // drafts of the batch before were shown as "from the real papers".
+  const aiSources: string[] = Object.values(aiQuestionSource);
+  const papers = usable.filter((question) => question.status === "ready" && !aiSources.includes(question.source ?? ""));
+  const alike = [...papers].sort(
     (a, b) =>
       Number(b.type === request.type) - Number(a.type === request.type) ||
       Number(b.difficulty === request.difficulty) - Number(a.difficulty === request.difficulty)
@@ -136,7 +140,10 @@ export function writeText(request: AiQuestionRequest, bank: BankQuestion[]): str
   if (alike.length > 0) {
     lines.push("Questions from the real papers on this topic, for their style only:");
     for (const question of alike.slice(0, MAX_EXAMPLES)) lines.push(fenced("example", exampleText(question)));
-    lines.push("", "Already in the bank, not to be repeated:");
+    lines.push("");
+  }
+  if (usable.length > 0) {
+    lines.push("Already in the bank, not to be repeated:");
     lines.push(fenced("in_bank", usable.slice(0, MAX_LISTED).map((question) => `- ${question.prompt.slice(0, 160)}`).join("\n")), "");
   }
   if (request.note) lines.push(fenced("admin_note", request.note));
@@ -149,6 +156,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const texts = (value: unknown) => (Array.isArray(value) ? value.map(text) : []);
+
+/**
+ * Whether any of these holds formula code (LaTeX), which students would read
+ * as it stands. Told by a backslash command: a pair of $ can be two prices.
+ * Rewriting the code as plain text was tried and read some values wrong.
+ */
+const hasFormulaCode = (...values: string[]) => values.some((value) => /\\([a-zA-Z]|[()[\]{}])/.test(value));
 
 /** One question as the model wrote it, as a draft, or null when it does not hold together. */
 export function toDraft(raw: unknown, request: AiQuestionRequest): QuestionDraft | null {
@@ -171,6 +185,7 @@ export function toDraft(raw: unknown, request: AiQuestionRequest): QuestionDraft
     correctAnswer = text(raw.shortAnswer);
   }
   if (!prompt || !correctAnswer) return null;
+  if (hasFormulaCode(prompt, ...options, choices ? "" : correctAnswer, text(raw.explanation))) return null;
 
   const translations: QuestionTranslations = {};
   if (followsSiteLanguage(request.subjectId)) {
@@ -181,10 +196,17 @@ export function toDraft(raw: unknown, request: AiQuestionRequest): QuestionDraft
       // A list that does not line up with the question's own would mark the
       // wrong option right, so that language is left to the admin instead.
       if (choices && translatedOptions.length !== options.length) continue;
+      if (hasFormulaCode(text(wording.prompt), ...translatedOptions, text(wording.shortAnswer), text(wording.explanation))) continue;
+      // The answer in this language is kept only when it is another answer
+      // ("да" for "yes"). "26 см" beside "26 cm" is the same one, and a copy
+      // of it went on marking by the old answer after the admin corrected the
+      // main one.
+      const shortAnswer = choices ? "" : text(wording.shortAnswer);
+      const ownAnswer = shortAnswer && !answersMatch(shortAnswer, correctAnswer, text(wording.prompt)) ? shortAnswer : "";
       translations[language] = {
         prompt: text(wording.prompt),
         ...(choices ? { options: translatedOptions } : {}),
-        ...(!choices && text(wording.shortAnswer) ? { correctAnswer: text(wording.shortAnswer) } : {}),
+        ...(ownAnswer ? { correctAnswer: ownAnswer } : {}),
         ...(text(wording.explanation) ? { explanation: text(wording.explanation) } : {})
       };
     }
@@ -212,7 +234,7 @@ export function toDraft(raw: unknown, request: AiQuestionRequest): QuestionDraft
 /** Whether an answer found without the key is the key. */
 export function agrees(draft: QuestionDraft, found: { options: unknown; shortAnswer: unknown } | undefined): boolean {
   if (!found) return false;
-  if (!hasOptions(draft.type)) return answersMatch(text(found.shortAnswer), draft.correctAnswer);
+  if (!hasOptions(draft.type)) return answersMatch(text(found.shortAnswer), draft.correctAnswer, draft.prompt);
 
   const indexes = Array.isArray(found.options) ? [...new Set(found.options)] : [];
   const chosen = indexes.map((index) => draft.options[index as number]);
@@ -290,7 +312,12 @@ export async function writeQuestions(
     drafts.push(draft);
   }
 
-  const confirmed = drafts.length > 0 ? await confirmAnswers(drafts, client) : [];
+  // Only the main answer is solved again, so a draft with a different answer
+  // in Russian or Azerbaijani is left for the admin to confirm.
+  const checked = drafts.length > 0 ? await confirmAnswers(drafts, client) : [];
+  const confirmed = checked.map(
+    (agreed, index) => agreed && !Object.values(drafts[index].translations).some((wording) => wording?.correctAnswer)
+  );
   return {
     questions: drafts.map((draft, index) => ({
       draft: {

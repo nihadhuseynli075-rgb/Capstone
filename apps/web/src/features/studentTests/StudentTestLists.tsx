@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import type { StudentTest, StudentTestSummary } from "@grade9/shared";
 import { navigate } from "../../app/router";
+import { ResumeTestBanner } from "../../components/ResumeTestBanner";
 import { useLanguage } from "../../lib/i18n";
 import { ApiError } from "../../services/apiClient";
-import { deleteStudentTest, fetchCommunityTests, fetchMyTests } from "../../services/studentTestsApi";
+import { deleteStudentTest, fetchCommunityTests, fetchMyTests, type CommunityTests } from "../../services/studentTestsApi";
 import { SignInAgainButton } from "../auth/SignInAgainButton";
 import { fill } from "../friends/fill";
 import { needsSignInAgain } from "../profile/profileText";
@@ -14,14 +15,29 @@ import { useSitTest } from "./useSitTest";
 /** A list's load: the items, or why there are none to show. */
 type Load<T> = { status: "loading" } | { status: "ready"; items: T } | { status: "error"; cause: unknown };
 
-/** The failure under a list, with a way back in when the session has ended. */
-function ErrorBanner({ cause }: { cause: unknown }) {
+/** Failures that trying again cannot change. */
+const isFinal = (cause: unknown) => cause instanceof ApiError && (cause.code === "gone" || cause.code === "not-friends");
+
+/**
+ * The failure under a list, with a way back in when the session has ended, and
+ * "Try again" where `onRetry` is given: when it is a load that failed.
+ */
+function ErrorBanner({ cause, onRetry }: { cause: unknown; onRetry?: () => void }) {
   const { t } = useLanguage();
   const unavailable = cause instanceof ApiError && cause.status === 503;
   return (
     <p className={unavailable ? "warning-banner" : "error-banner"} role={unavailable ? "status" : "alert"}>
       {unavailable ? t("mytests.unavailable") : studentTestErrorText(cause, t)}{" "}
-      {needsSignInAgain(cause) && <SignInAgainButton />}
+      {needsSignInAgain(cause) ? (
+        <SignInAgainButton />
+      ) : (
+        onRetry &&
+        !isFinal(cause) && (
+          <button type="button" className="link-button" onClick={onRetry}>
+            {t("profile.retry")}
+          </button>
+        )
+      )}
     </p>
   );
 }
@@ -41,35 +57,52 @@ export function MakeTestButton() {
  * card, as removing a friend is).
  */
 export function MyTestsPanel() {
-  const { t } = useLanguage();
-  const [load, setLoad] = useState<Load<StudentTest[]>>({ status: "loading" });
+  const { language, t } = useLanguage();
+  const [retries, setRetries] = useState(0);
+  const [load, setLoad] = useState<Load<Array<StudentTest & { questionCount: number }>>>({ status: "loading" });
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
   const sitting = useSitTest();
 
+  // The language only words the bank questions, which this list does not show,
+  // so changing it is no reason to load again.
   useEffect(() => {
     let active = true;
-    fetchMyTests()
-      .then((mine) => active && setLoad({ status: "ready", items: mine.tests }))
+    setLoad({ status: "loading" });
+    fetchMyTests(language)
+      .then((mine) => {
+        if (!active) return;
+        // A pick that has left the bank is not on the paper, so it is not counted.
+        const items = mine.tests.map((test) => ({
+          ...test,
+          questionCount: test.items.filter((item) => item.kind === "own" || mine.picks[item.questionId] !== null).length
+        }));
+        setLoad({ status: "ready", items });
+      })
       .catch((cause: unknown) => active && setLoad({ status: "error", cause }));
     return () => {
       active = false;
     };
-  }, []);
+  }, [retries]);
 
   async function remove(id: string) {
     setBusy(true);
     setActionError(null);
+    let gone = true;
     try {
       await deleteStudentTest(id);
     } catch (cause) {
-      // Already gone is what was asked for; anything else is said.
-      if (!(cause instanceof ApiError && cause.code === "gone")) setActionError(cause);
+      // Already gone is what was asked for; anything else is said, and the
+      // test stays in the list, where it still is.
+      gone = cause instanceof ApiError && cause.code === "gone";
+      if (!gone) setActionError(cause);
     }
-    setLoad((current) =>
-      current.status === "ready" ? { status: "ready", items: current.items.filter((test) => test.id !== id) } : current
-    );
+    if (gone) {
+      setLoad((current) =>
+        current.status === "ready" ? { status: "ready", items: current.items.filter((test) => test.id !== id) } : current
+      );
+    }
     setConfirming(null);
     setBusy(false);
   }
@@ -85,8 +118,9 @@ export function MyTestsPanel() {
           {t("mytests.loading")}
         </p>
       )}
-      {load.status === "error" && <ErrorBanner cause={load.cause} />}
+      {load.status === "error" && <ErrorBanner cause={load.cause} onRetry={() => setRetries((count) => count + 1)} />}
       {actionError !== null && <ErrorBanner cause={actionError} />}
+      <ResumeTestBanner />
       {sitting.error !== null && <ErrorBanner cause={sitting.error} />}
 
       {load.status === "ready" &&
@@ -97,7 +131,7 @@ export function MyTestsPanel() {
             {load.items.map((test) => (
               <li key={test.id}>
                 <StudentTestCard
-                  test={{ ...test, questionCount: test.items.length }}
+                  test={test}
                   showVisibility
                   actions={
                     confirming === test.id ? (
@@ -167,6 +201,7 @@ export function SittableTestList({
 
   return (
     <>
+      <ResumeTestBanner />
       {sitting.error !== null && <ErrorBanner cause={sitting.error} />}
       {tests.length === 0 ? (
         <p className="panel-hint">{emptyText}</p>
@@ -199,17 +234,41 @@ export function SittableTestList({
 /** Tests published for everyone, newest first. */
 export function CommunityPanel() {
   const { t } = useLanguage();
-  const [load, setLoad] = useState<Load<StudentTestSummary[]>>({ status: "loading" });
+  const [load, setLoad] = useState<Load<CommunityTests>>({ status: "loading" });
+  const [retries, setRetries] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
 
   useEffect(() => {
     let active = true;
+    setLoad({ status: "loading" });
     fetchCommunityTests()
-      .then((tests) => active && setLoad({ status: "ready", items: tests }))
+      .then((page) => active && setLoad({ status: "ready", items: page }))
       .catch((cause: unknown) => active && setLoad({ status: "error", cause }));
     return () => {
       active = false;
     };
-  }, []);
+  }, [retries]);
+
+  async function showMore(from: number) {
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await fetchCommunityTests(from);
+      setLoad((current) => {
+        if (current.status !== "ready") return current;
+        // One published in the meantime moves the rest along by a place, so
+        // the last test shown can come again.
+        const shown = new Set(current.items.tests.map((test) => test.id));
+        const tests = [...current.items.tests, ...page.tests.filter((test) => !shown.has(test.id))];
+        return { status: "ready", items: { tests, next: page.next } };
+      });
+    } catch (cause) {
+      setMoreError(cause);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   return (
     <section className="panel friends-panel" aria-labelledby="community-tests-title">
@@ -223,8 +282,25 @@ export function CommunityPanel() {
           {t("mytests.loading")}
         </p>
       )}
-      {load.status === "error" && <ErrorBanner cause={load.cause} />}
-      {load.status === "ready" && <SittableTestList tests={load.items} emptyText={t("mytests.communityEmpty")} />}
+      {load.status === "error" && <ErrorBanner cause={load.cause} onRetry={() => setRetries((count) => count + 1)} />}
+      {load.status === "ready" && (
+        <>
+          <SittableTestList tests={load.items.tests} emptyText={t("mytests.communityEmpty")} />
+          {moreError !== null && <ErrorBanner cause={moreError} />}
+          {typeof load.items.next === "number" && (
+            <div className="student-tests-more">
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={loadingMore}
+                onClick={() => void showMore(load.items.next ?? 0)}
+              >
+                {loadingMore ? t("mytests.loading") : t("mytests.more")}
+              </button>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

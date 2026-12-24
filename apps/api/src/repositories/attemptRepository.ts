@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { AttemptSummary, DifficultyMode, TestSettings, TopicPerformance } from "@grade9/shared";
 import { isUuid } from "../lib/ids";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
@@ -7,6 +7,37 @@ import { readAllPages } from "./questionRepository";
 
 /** Answer rows written at once when a submission is saved. */
 const ANSWER_WRITES_AT_ONCE = 8;
+
+/** The waits before each further try of a write the database did not answer. */
+const SAVE_RETRY_DELAYS_MS = [500, 1500, 3000];
+
+/**
+ * Whether a failed write may go through a moment later: the database could
+ * not be reached (no code at all), was starting, stopping or full (classes 08,
+ * 53 and 57), or PostgREST had lost it (PGRST000 to PGRST003). Anything else
+ * is an answer, and asking again would only get the same one. It would also
+ * keep a paper that cannot be saved standing as handed in, which is when its
+ * student may read the answers.
+ */
+export function mayPassSoon(error: { code?: string }): boolean {
+  return !error.code || /^(?:08|53|57|PGRST00[0-3]$)/.test(error.code);
+}
+
+/**
+ * Makes a write again while the database cannot be reached. One dropped
+ * connection in the middle of a hand-in left the result half saved for good:
+ * a full score over answers shown as left blank (hunt of 23 Dec 2026, P37).
+ */
+export async function untilAnswered<T extends { error: { code?: string } | null }>(
+  write: () => PromiseLike<T>,
+  delaysMs: readonly number[] = SAVE_RETRY_DELAYS_MS
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    const result = await write();
+    if (!result.error || attempt >= delaysMs.length || !mayPassSoon(result.error)) return result;
+    await new Promise((resolve) => setTimeout(resolve, delaysMs[attempt]));
+  }
+}
 
 /**
  * A question exactly as it was served to the student for one attempt.
@@ -296,12 +327,20 @@ export async function resumeAttempt(id: string, pausedAt: string, pausedSeconds:
   return (data ?? []).length > 0;
 }
 
+/** How long a database without the function complete_attempt (0022 not run) is not asked for it again. */
+const FUNCTION_MISSING_MS = 5 * 60 * 1000;
+let askForFunctionAt = 0;
+
 /**
  * Records a marked submission, unless the attempt has been submitted already.
  *
  * Returns false when another submission of the same paper got there first: a
  * second tab, or a retry racing the original. Both would otherwise be marked
  * and saved, and the student could be shown one score while another was kept.
+ *
+ * The database saves the result and its answers in one step (complete_attempt,
+ * 0022), so a paper is handed in whole or still open. A database that has not
+ * had 0022 yet is written to in steps, as before.
  */
 export async function completeAttempt(input: {
   attemptId: string;
@@ -343,10 +382,52 @@ export async function completeAttempt(input: {
     return true;
   }
 
-  // Take the attempt first, and only while it is still open. The filter on
-  // submitted_at makes the update a compare-and-set: of two submissions racing
-  // each other exactly one matches the row, and the other finds out before it
-  // has written a single answer over the first one's.
+  if (Date.now() >= askForFunctionAt) {
+    // The function knows a hand-in made again after a lost reply by its time.
+    // Postgres keeps microseconds, so three more digits tell it from another
+    // one in the same millisecond.
+    const handedInAt = submittedAt.replace("Z", `${String(randomInt(1000)).padStart(3, "0")}Z`);
+    const oneStep = supabaseAdmin;
+    const { data: saved, error: saveError } = await untilAnswered(() =>
+      oneStep.rpc("complete_attempt", {
+        p_attempt_id: input.attemptId,
+        p_submitted_at: handedInAt,
+        p_score: input.score,
+        p_total_marks: input.totalMarks,
+        p_total_questions: input.totalQuestions,
+        p_percentage: input.percentage,
+        p_time_taken_seconds: input.timeTakenSeconds,
+        p_answers: input.answers.map((answer) => ({
+          position: answer.position,
+          student_answer: answer.studentAnswer,
+          is_correct: answer.isCorrect,
+          score: answer.score,
+          feedback: answer.feedback
+        }))
+      })
+    );
+    if (!saveError) return saved === true;
+    // Nothing to reopen: it is saved whole or not at all.
+    if (saveError.code !== "PGRST202" && saveError.code !== "42883") {
+      throw new Error(`Failed to save result: ${saveError.message}`);
+    }
+    askForFunctionAt = Date.now() + FUNCTION_MISSING_MS;
+  }
+
+  // Without the function: take the attempt first, and only while it is still
+  // open. The filter on submitted_at makes the update a compare-and-set: of two
+  // submissions racing each other exactly one matches the row, and the other
+  // finds out before it has written a single answer over the first one's.
+  const client = supabaseAdmin;
+  const reopen = () =>
+    untilAnswered(() =>
+      client
+        .from("test_attempts")
+        .update({ score: null, percentage: null, time_taken_seconds: null, submitted_at: null })
+        .eq("id", input.attemptId)
+        .eq("submitted_at", submittedAt)
+    );
+
   const { data: taken, error } = await supabaseAdmin
     .from("test_attempts")
     .update({
@@ -361,7 +442,12 @@ export async function completeAttempt(input: {
     .is("submitted_at", null)
     .select("id");
 
-  if (error) throw new Error(`Failed to save result: ${error.message}`);
+  if (error) {
+    // With no answer from the database the write may still have been made, and
+    // the paper would then stand handed in with nothing in it.
+    if (mayPassSoon(error)) await reopen();
+    throw new Error(`Failed to save result: ${error.message}`);
+  }
   if ((taken ?? []).length === 0) return false;
 
   // The answers are separate writes through PostgREST, not one transaction, so
@@ -372,33 +458,28 @@ export async function completeAttempt(input: {
   // attempt reads as submitted with blank answers, so the routes tell anyone
   // asking meanwhile that it is still being marked (see isMidSave, and
   // submissionsInFlight in routes/tests.ts) rather than show it.
-  const client = supabaseAdmin;
-
   for (let start = 0; start < input.answers.length; start += ANSWER_WRITES_AT_ONCE) {
     const writes = await Promise.all(
       input.answers.slice(start, start + ANSWER_WRITES_AT_ONCE).map((answer) =>
-        client
-          .from("attempt_questions")
-          .update({
-            student_answer: answer.studentAnswer,
-            is_correct: answer.isCorrect,
-            score: answer.score,
-            feedback: answer.feedback
-          })
-          .eq("attempt_id", input.attemptId)
-          .eq("position", answer.position)
+        untilAnswered(() =>
+          client
+            .from("attempt_questions")
+            .update({
+              student_answer: answer.studentAnswer,
+              is_correct: answer.isCorrect,
+              score: answer.score,
+              feedback: answer.feedback
+            })
+            .eq("attempt_id", input.attemptId)
+            .eq("position", answer.position)
+        )
       )
     );
 
     const failed = writes.find((write) => write.error)?.error;
     if (!failed) continue;
 
-    const { error: reopenError } = await client
-      .from("test_attempts")
-      .update({ score: null, percentage: null, time_taken_seconds: null, submitted_at: null })
-      .eq("id", input.attemptId)
-      .eq("submitted_at", submittedAt);
-
+    const { error: reopenError } = await reopen();
     const reopenDetail = reopenError ? ` Reopening the test also failed: ${reopenError.message}` : "";
     throw new Error(`Failed to save answer: ${failed.message}.${reopenDetail}`);
   }
@@ -411,9 +492,9 @@ const MID_SAVE_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Whether an attempt stands submitted while its hand-in is still writing the
- * answers: the state completeAttempt leaves it in between taking the attempt
- * and writing the last answer, and in which that hand-in can still fail and
- * reopen it.
+ * answers: the state completeAttempt, on a database without complete_attempt
+ * (0022), leaves it in between taking the attempt and writing the last answer,
+ * and in which that hand-in can still fail and reopen it.
  *
  * completeAttempt writes an answer for every question, a blank one as "" and a
  * written one the marker could not reach with its text (and no score), so an
@@ -557,6 +638,29 @@ export async function listAttempts(
         )
       : undefined
   }));
+}
+
+/** The ids of every test under this key, however many there are. */
+export async function attemptIdsFor(studentKey: string): Promise<string[]> {
+  if (!supabaseAdmin) {
+    return [...memoryAttempts].filter(([, attempt]) => attempt.studentKey === studentKey).map(([id]) => id);
+  }
+
+  // A page at a time: Supabase answers with a thousand rows at most.
+  const PAGE = 1000;
+  const ids: string[] = [];
+  for (;;) {
+    const { data, error } = await supabaseAdmin
+      .from("test_attempts")
+      .select("id")
+      .eq("student_key", studentKey)
+      .order("id")
+      .range(ids.length, ids.length + PAGE - 1);
+
+    if (error) throw new Error(`Failed to list test history: ${error.message}`);
+    ids.push(...(data ?? []).map((row) => row.id as string));
+    if ((data ?? []).length < PAGE) return ids;
+  }
 }
 
 /**

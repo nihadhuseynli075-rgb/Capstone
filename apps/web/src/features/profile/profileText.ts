@@ -19,6 +19,12 @@ import type { AuthRedirectResult } from "../auth/oauthRedirect";
 
 type Translate = (key: TranslationKey) => string;
 
+/**
+ * A message on the page, kept as how to word it rather than as its sentence,
+ * so that one already showing follows a change of the site language.
+ */
+export type Message = { text: (t: Translate) => string };
+
 // Kept importable from here, where the profile panels have always found it.
 export { fill } from "../../lib/i18n";
 
@@ -96,6 +102,7 @@ export function errorText(
     if (key) return t(key);
 
     if (cause.status === 401) return t("profile.errSignInAgain");
+    if (cause.status === 429) return t("profile.errRateLimit");
     // A server failure's message is the server's own ("Failed to accept the
     // request: ..."), written for whoever reads the logs, not for a student.
     if (cause.status >= 500) return t("profile.errGeneric");
@@ -128,6 +135,7 @@ export function redirectErrorText(result: AuthRedirectResult, t: Translate): str
 
 export function nameProblemText(problem: NameProblem, t: Translate): string {
   if (problem === "empty") return t("profile.nameEmpty");
+  if (problem === "reserved") return t("profile.nameReserved");
   return t(problem === "too-short" ? "profile.nameTooShort" : "profile.nameTooLong");
 }
 

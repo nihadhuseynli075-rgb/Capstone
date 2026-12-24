@@ -6,12 +6,16 @@ does not match what it says you should see.
 
 ## Before you start
 
-- [ ] **`supabase/run-all.sql` has been run** in the Supabase SQL editor
-      (Dashboard → SQL Editor → New query → paste the whole file → Run). It is
-      safe to run again, so if you are not sure, run it. Friends need two things
-      from it: the friends table, and the usernames column on profiles. If
-      either is missing, the Friends page shows a red message that ends with
-      "run supabase/run-all.sql in the Supabase SQL editor". That is the cue.
+- [ ] **The database is up to date.** On the live project, which has students on
+      it, run only the numbered files in `supabase/migrations/` that it has not
+      had yet, one at a time and in order, in the Supabase SQL editor (Dashboard
+      → SQL Editor → New query → paste the file → Run). **Never run
+      `supabase/run-all.sql` there again**: it changes some students' usernames
+      (see the README). That file is for a new project with nothing on it, once.
+      Friends need two things: the friends table (`0005`), and the usernames
+      column on profiles (`0012`). If either is missing, the Friends page shows
+      a red message that ends with "run supabase/run-all.sql in the Supabase SQL
+      editor". On the live project that means the numbered files, not that one.
 - [ ] **The API is connected to Supabase.** `SUPABASE_SECRET_KEY` is in
       `.env` and the API has been restarted. Opening
       <http://localhost:4000/health> should say `"storageMode":"supabase"`. If
@@ -145,7 +149,7 @@ Finish by removing the friendship, so you can repeat the test later.
 
 ## 9. Light and dark mode
 
-Settings → **Theme**. Look at the Friends page, with at least one friend, one
+Profile → **Appearance**. Look at the Friends page, with at least one friend, one
 incoming request and one waiting request showing, in **both** themes.
 
 - [ ] Every word can be read: names, `@usernames`, the table, the red and green
@@ -171,7 +175,7 @@ pick **iPhone 14 Pro** or set the width to 393.
 
 ## 11. Other languages
 
-Settings → **Language** → Русский, then Azərbaycanca, and look at Friends in
+Profile → **Language** → Русский, then Azərbaycanca, and look at Friends in
 each.
 
 - [ ] Every label, message and button is in that language, nothing left in

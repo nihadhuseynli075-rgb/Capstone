@@ -62,7 +62,6 @@ const en = {
   "main.bestScore": "Best score",
   "main.noTests": "No tests yet",
   "main.climb": "Your climb",
-  "main.climbEmpty": "Your first test sets base camp. Every test after it is measured against it.",
   "main.lastTest": "Last test",
   "main.practiseNext": "Practise next",
   "main.seeHistory": "See every test",
@@ -107,7 +106,7 @@ const en = {
   "landing.stepBuild": "Build a test from past-paper questions",
   "landing.stepSit": "Sit it start to finish",
   "landing.stepSitBody":
-    "Answer every question in one sitting, as in the real exam. Your score and explanations appear only at the end.",
+    "Answer every question in one sitting, as in the real exam. Your score and the right answers appear only at the end.",
   "landing.stepReview": "See every mistake, with the right answer",
   "landing.trackProgressBody":
     "Review your scores, test history and mistakes to understand where you can improve.",
@@ -182,7 +181,7 @@ const en = {
 
   "profile.deleteTitle": "Delete account",
   "profile.deleteBody":
-    "This permanently deletes your profile, your photo and every test you have taken. It cannot be undone.",
+    "This permanently deletes your profile, your photo, your friends list, every test you have taken and the tests you made. Nobody can take those any more; people who already took one keep their result. It cannot be undone.",
   "profile.deleteStart": "Delete my account",
   "profile.deleteConfirmLabel": "To confirm, type your email address",
   "profile.deleteConfirm": "Delete my account for good",
@@ -250,11 +249,13 @@ const en = {
   "friends.bestScore": "Best score",
   "friends.average": "Average",
   "friends.lastActive": "Last test",
+  "friends.notCounted": "Tests with a question that a student wrote do not count in these numbers.",
 
   // Profile and username
   "profile.nameEmpty": "Enter your name.",
   "profile.nameTooShort": "That name is too short.",
   "profile.nameTooLong": "That name is too long.",
+  "profile.nameReserved": "That name could be taken for someone who runs Exampeak. Choose another.",
 
   "profile.emailTitle": "Email address",
   "profile.newEmail": "New email address",
@@ -327,6 +328,8 @@ const en = {
 
   // Sign-in and sign-up
   "app.loading": "Loading Exampeak...",
+  "auth.unchecked":
+    "Your sign-in could not be checked. You are not signed out, and a test in progress is kept. Try again in a moment.",
   "auth.loginTitle": "Welcome back",
   "auth.loginSubtitle": "Sign in to pick up your history and your best result.",
   "auth.newHere": "New here?",
@@ -337,13 +340,19 @@ const en = {
   "auth.enterPassword": "Enter your password.",
   "auth.signingIn": "Signing in...",
   "auth.checkEmailTitle": "Check your email",
-  "auth.checkEmailBody": "We sent a confirmation link to {email}. Open it to finish setting up your account.",
-  "auth.alreadyConfirmed": "Already confirmed?",
+  "auth.checkEmailBody":
+    "If {email} is new here, we sent a confirmation link to it. Open it to finish setting up your account.",
   "auth.checkEmailNote":
-    "Nothing else to do here. The link expires after 24 hours, so if it has been longer than that, sign up again with the same email.",
+    "The link expires after 24 hours, so if it has been longer than that, sign up again with the same email.",
+  "auth.checkEmailHaveAccount":
+    "If you already have an account with this address, no link is coming. Sign in, or set a new password.",
+  "auth.setNewPassword": "Set a new password",
+  "auth.emailConfirmed": "Your email address is confirmed. Sign in here.",
+  "auth.otherLinkNext": "This link is done. Now open the one in the other email.",
   "auth.registerTitle": "Create your account",
   "auth.registerSubtitle": "Your tests, your history and your best result, saved and on any device.",
   "auth.haveAccount": "Already have an account?",
+  "auth.signInToSeeTests": "Already have an account? Sign in to see your tests.",
   "auth.orEmailSignUp": "or sign up with your email",
   "auth.namePlaceholder": "Your name",
   "auth.newPasswordPlaceholder": "At least 8 characters",
@@ -415,6 +424,7 @@ const en = {
   // A reset link opened in a different browser from the one that asked for it, such as on a phone.
   "auth.resetOtherBrowser":
     "That link only works in the browser where you asked for it, and it cannot be used again. To choose a new password on this device, ask for a new link below, then open it in this browser.",
+  "auth.resetLinkExpired": "That link has expired or was used before. Ask for a new one here.",
   "auth.rememberedIt": "Remembered it?",
   "auth.newPasswordTitle": "Choose a new password",
   "auth.newPasswordSubtitle": "This is the password you will sign in with from now on.",
@@ -430,10 +440,16 @@ const en = {
     "Leave this test? Your answers are kept, and you can come back to it from the test builder.",
   "exam.leaveConfirmGuestTimed":
     "Leave this test? Your answers are kept, and you can come back to it from the test builder. The timer keeps running while you are away.",
+  "exam.leaveConfirmEnded":
+    "Leave this test? Your sign-in has ended, so your answers will be lost unless you sign in again first.",
+  "exam.signOutConfirm":
+    "You have a test in progress. Signing out deletes it and its answers from this browser. Sign out anyway?",
+  "exam.signInEnded":
+    "Your sign-in has ended. Your answers are still on this page. Sign in again to hand the test in.",
   "exam.resumeTitle": "You have a test in progress",
   // Counted by the paper's length, {n}: Russian says "из 21 вопроса" but "из 5 вопросов".
   "exam.resumeBody":
-    "{title}: {answered} of {n} question answered. Starting a new test replaces it.|{title}: {answered} of {n} questions answered. Starting a new test replaces it.",
+    "{title}: {answered} of {n} question answered. Starting a new test can replace it.|{title}: {answered} of {n} questions answered. Starting a new test can replace it.",
   "exam.resume": "Resume test",
   // The same banner for a timed paper left until after its time ran out, which
   // can no longer be handed in. On the builder, which is where a new test is
@@ -441,6 +457,8 @@ const en = {
   "exam.expiredTitle": "Time ran out on this test",
   "exam.expiredBody": "{title}: its time ran out before it was handed in, so it can no longer be marked.",
   "exam.expiredStartBelow": "To start a new test, choose a subject and topics below.",
+  "exam.unsentTitle": "Time is up and this test may not have been sent",
+  "exam.unsentBody": "{title}: try sending it again.",
 
   // Test builder: what each difficulty can draw
   "builder.presetReady": "{available} of {asked} ready",
@@ -522,6 +540,7 @@ const en = {
   "builder.untimed": "No timer - take as long as I need",
   "builder.ready": "{n} question ready|{n} questions ready",
   "builder.short": "- you asked for {requested}, but the bank only has {available} for this selection",
+  "builder.shortTime": ", so you get {minutes}",
   "builder.noTopic": "Choose at least one topic.",
   "builder.building": "Building your test...",
   "builder.start": "Start mock test",
@@ -549,23 +568,32 @@ const en = {
   "exam.progress": "Question {current} of {total} - {answered} answered",
   "exam.untimed": "No time limit",
   "exam.remaining": "remaining",
+  "exam.minutesLeft": "{n} minute left|{n} minutes left",
   "exam.short":
     "The question bank only had {questions} that matched, so this test is shorter than the {requested} you asked for.",
+  "exam.shortStudent":
+    "One question of this test is no longer available, so it has {questions}.|{n} questions of this test are no longer available, so it has {questions}.",
   "exam.palette": "Jump to question",
   "exam.dotAnswered": "Question {n}, answered",
   "exam.dotUnanswered": "Question {n}, not answered",
   "exam.questionNumber": "Question {n} of {total}.",
   "exam.diagram": "Question diagram",
+  "exam.imageRetry": "Load the picture again",
+  "exam.options": "Answer options",
   "exam.yourAnswer": "Your answer",
-  "exam.writtenPlaceholder": "Write your answer here. A teacher-style marker will read it when you submit.",
+  "exam.writtenPlaceholder": "Write your answer here. An AI will read and mark it when you submit.",
   "exam.shortPlaceholder": "Type your answer",
+  "exam.numberIsEnough": "If the answer is a number, the number alone is enough.",
   "exam.timeUpFailed": "Time ran out, but the test could not be sent. {reason}",
+  // Added after the reason when the browser could not store the test either.
+  "exam.noRoom": "Keep this tab open and try again. This browser has no room to keep your answers.",
   "exam.newTest": "Start a new test",
   "exam.sending": "Sending...",
   "exam.retry": "Try sending again",
   "exam.previous": "Previous",
   "exam.next": "Next",
   "exam.marking": "Marking...",
+  "exam.timeUpSending": "Time is up. Your test is being handed in.",
   // Another hand-in of the same paper (from before a reload, or another tab) is
   // still being marked, and this one is sent again on its own until it is done.
   "exam.stillMarking": "Still marking your test... Your answers stay on this page until the result is saved.",
@@ -588,12 +616,16 @@ const en = {
   "exam.keepGoing": "Keep going",
   // Pausing a timed custom test. exam.paused stands where exam.remaining does, after the time left.
   "exam.pause": "Pause",
+  "exam.pausing": "Pausing...",
   "exam.paused": "paused",
   "exam.pausedTitle": "Test paused",
   "exam.pausedBody": "The clock has stopped and your answers are kept. The questions come back when you continue.",
   "exam.unpause": "Continue the test",
+  "exam.unpausing": "Continuing...",
   "exam.pauseFailed": "The test could not be paused, so the clock is still running. Try again in a moment.",
   "exam.resumeFailed": "The test could not be continued, so the clock is still stopped. Try again in a moment.",
+  "exam.resumeUnknown":
+    "We could not check the clock. It may be running again, so press Continue again now.",
   // A written answer's length against the most it may hold, shown as it nears
   // it. The form goes by the limit, which the noun follows ("4 000 символов");
   // {used} and {max} are both numbers written the site language's way.
@@ -616,7 +648,7 @@ const en = {
   "results.durationMinutes": "{m}m {s}s",
   "results.durationSeconds": "{s}s",
   "results.newBest": "New personal best. Your previous best was {score}.",
-  "results.firstTest": "First test recorded. Everything from here is measured against this one.",
+  "results.firstTest": "First test that counts for your best score. From now on you try to beat it.",
   "results.bestSoFar": "Your best so far: {score} ({difficulty}).",
   // Level with the best: not a new best, which a tie used to be called.
   "results.matchedBest": "You matched your best so far: {score} ({difficulty}).",
@@ -634,7 +666,8 @@ const en = {
   "results.leftBlank": "Left blank",
   "results.markerLookedFor": "What the marker looked for",
   "results.correctAnswer": "Correct answer",
-  "results.feedback": "Teacher's feedback:",
+  "results.feedback": "Feedback from the AI:",
+  "results.feedbackNote": "An AI marked this answer and it can be wrong. If the mark looks wrong, report the question.",
   "results.unmarkedNote":
     "This answer could not be marked just now, so it is not counted in your score either way.",
   // A test where none of the answers could be marked: shown under a dash where the score would be,
@@ -658,6 +691,7 @@ const en = {
   "ai.privacy": "What you write is sent to an AI service. Do not include your name or anything personal.",
   "ai.declined":
     "That could not be answered here. Ask about the question itself. If something is worrying you, talk to an adult you trust.",
+  "ai.busy": "An answer to this question is still being written. Wait a moment, then press again.",
   "ai.tooMany": "You have asked for a lot of explanations in the last hour. Wait a while, then try again.",
   "ai.unavailable": "The AI explanation is not available just now. Try again later.",
   "ai.limit": "The AI has reached its usage limit for now. Try again later.",
@@ -675,6 +709,7 @@ const en = {
   "history.all": "All attempts",
   "history.climb": "Your climb",
   "history.climbNote": "Each point is a test, oldest on the left. The higher the point, the better the score, and the flag marks your best test.",
+  "history.notCounted": "A test with a question that a student wrote is a point here, but it does not count for your best test or on the Friends page.",
   "history.allSubjects": "All subjects",
   // The climb when none of the tests it would draw has a score.
   "history.noneScored": "No tests with a score to show here yet.",
@@ -720,6 +755,7 @@ const en = {
   "mytests.communityTitle": "Tests published for everyone",
   "mytests.communityHint": "Made by students. If a question looks wrong, report it from your results and an admin will check it.",
   "mytests.communityEmpty": "Nobody has published a test yet. Make one and choose Everyone.",
+  "mytests.more": "Show more tests",
   "mytests.loading": "Loading tests...",
   "mytests.by": "by {name}",
   "mytests.visibilityFriends": "Friends only",
@@ -771,6 +807,7 @@ const en = {
   "maker.moveUp": "Move up",
   "maker.moveDown": "Move down",
   "maker.remove": "Remove",
+  "maker.removeConfirm": "Remove this question? What you wrote in it will be lost.",
   "maker.type": "Answer type",
   "maker.typeChoice": "One right option",
   "maker.typeMulti": "Several right options",
@@ -779,6 +816,9 @@ const en = {
   "maker.promptHint": "Type maths as plain text and it is shown as a formula: (x+1)/(x−1), √(12+4√5), x².",
   "maker.preview": "How it will look",
   "maker.options": "Options",
+  // After "Options" on a phone, in place of the word beside each circle.
+  "maker.tickRight": "(tick the right one)",
+  "maker.tickAllRight": "(tick every right one)",
   "maker.optionN": "Option {letter}",
   "maker.addOption": "Add an option",
   "maker.removeOption": "Remove option {letter}",
@@ -794,13 +834,16 @@ const en = {
   "maker.removePicture": "Remove the picture",
   "maker.uploading": "Uploading...",
   "maker.pictureAlt": "Picture for question {n}",
-  "maker.pictureHint": "PNG, JPG or WebP, up to 2 MB.",
+  "maker.pictureHint": "PNG, JPG or WebP, up to 15 MB.",
   "maker.leaveConfirm": "Leave without saving? The changes to this test will be lost.",
   "maker.pictureNotImage": "That file is not a PNG, JPG or WebP picture. Choose an image file.",
-  "maker.pictureTooBig": "That picture is bigger than 2 MB. Choose a smaller one.",
+  "maker.pictureTooBig": "That picture is bigger than 15 MB. Choose a smaller one.",
   "maker.save": "Save the test",
   "maker.saving": "Saving...",
   "maker.saved": "Saved.",
+  "maker.changedElsewhere": "This test was changed in another tab or on another device after you opened it here.",
+  "maker.saveAnyway": "Save this version anyway",
+  "maker.openNewer": "Open the newer version",
   "maker.back": "Back to my tests",
   "maker.limitReached": "A test can have at most 30 questions.",
   "maker.bankTitle": "The question bank",
@@ -810,6 +853,7 @@ const en = {
   "maker.bankSearchPlaceholder": "Words in the question",
   "maker.bankHint": "You see each question without its answer, as the person taking your test will.",
   "maker.bankEmpty": "No questions match.",
+  "maker.bankCut": "Showing {shown} of {total}. Choose a topic or search to find the rest.",
   "maker.bankLoading": "Loading questions...",
   "maker.add": "Add",
   "maker.added": "Added",
@@ -821,7 +865,9 @@ const en = {
   "maker.check.repeated": "Question {n}: two options are the same.",
   "maker.check.right": "Question {n}: mark the right answer.",
   "maker.check.answer": "Question {n}: write the right answer.",
+  "maker.check.tooLong": "This test has too much text. Shorten some questions or explanations, or split it into two tests.",
   "maker.signedOut": "Sign in to make a test and share it with your friends.",
+  "maker.draftKept": "You are signed out. Your test is kept in this tab and comes back when you sign in again.",
   "report.button": "Report a problem",
   "report.buttonAria": "Report a problem with question {n}",
   "report.title": "What is wrong with this question?",
@@ -879,7 +925,6 @@ const ru: Dictionary = {
   "main.bestScore": "Лучший результат",
   "main.noTests": "Пока нет тестов",
   "main.climb": "Ваш подъём",
-  "main.climbEmpty": "Первый тест — ваш базовый лагерь. С ним сравнивается каждый следующий.",
   "main.lastTest": "Последний тест",
   "main.practiseNext": "Что повторить",
   "main.seeHistory": "Все тесты",
@@ -917,7 +962,7 @@ const ru: Dictionary = {
   "landing.stepBuild": "Составьте тест из заданий прошлых лет",
   "landing.stepSit": "Пройдите его целиком",
   "landing.stepSitBody":
-    "Ответьте на все вопросы за один подход, как на настоящем экзамене. Результат и объяснения появятся только в конце.",
+    "Ответьте на все вопросы за один подход, как на настоящем экзамене. Результат и правильные ответы появятся только в конце.",
   "landing.stepReview": "Разберите каждую ошибку с правильным ответом",
   "landing.trackProgressBody":
     "Смотрите свои баллы, историю тестов и ошибки, чтобы понять, над чем ещё стоит поработать.",
@@ -992,7 +1037,7 @@ const ru: Dictionary = {
 
   "profile.deleteTitle": "Удаление аккаунта",
   "profile.deleteBody":
-    "Ваш профиль, фото и все пройденные тесты будут удалены навсегда. Это нельзя отменить.",
+    "Ваш профиль, фото, список друзей, все пройденные тесты и тесты, которые вы создали, будут удалены навсегда. Пройти созданные вами тесты больше никто не сможет; у тех, кто уже прошёл такой тест, результат останется. Это нельзя отменить.",
   "profile.deleteStart": "Удалить аккаунт",
   "profile.deleteConfirmLabel": "Для подтверждения введите свой адрес электронной почты",
   "profile.deleteConfirm": "Удалить аккаунт навсегда",
@@ -1057,11 +1102,13 @@ const ru: Dictionary = {
   "friends.bestScore": "Лучший результат",
   "friends.average": "Средний результат",
   "friends.lastActive": "Последний тест",
+  "friends.notCounted": "Тесты с вопросом, который написал ученик, в этих числах не учитываются.",
 
   // Profile and username
   "profile.nameEmpty": "Введите имя.",
   "profile.nameTooShort": "Слишком короткое имя.",
   "profile.nameTooLong": "Слишком длинное имя.",
+  "profile.nameReserved": "Это имя можно принять за имя того, кто ведёт Exampeak. Выберите другое.",
 
   "profile.emailTitle": "Адрес электронной почты",
   "profile.newEmail": "Новый адрес электронной почты",
@@ -1133,6 +1180,8 @@ const ru: Dictionary = {
 
   // Sign-in and sign-up
   "app.loading": "Загружаем Exampeak...",
+  "auth.unchecked":
+    "Не удалось проверить ваш вход. Вы не вышли из аккаунта, и незаконченный тест сохранён. Попробуйте снова через минуту.",
   "auth.loginTitle": "С возвращением",
   "auth.loginSubtitle": "Войдите, чтобы вернуться к своей истории и лучшему результату.",
   "auth.newHere": "Впервые здесь?",
@@ -1143,13 +1192,18 @@ const ru: Dictionary = {
   "auth.enterPassword": "Введите пароль.",
   "auth.signingIn": "Входим...",
   "auth.checkEmailTitle": "Проверьте почту",
-  "auth.checkEmailBody": "Мы отправили ссылку для подтверждения на {email}. Откройте её, чтобы завершить создание аккаунта.",
-  "auth.alreadyConfirmed": "Уже подтвердили?",
-  "auth.checkEmailNote":
-    "Больше здесь ничего делать не нужно. Ссылка действует 24 часа: если прошло больше, зарегистрируйтесь снова с той же почтой.",
+  "auth.checkEmailBody":
+    "Если адрес {email} здесь новый, мы отправили на него ссылку для подтверждения. Откройте её, чтобы завершить создание аккаунта.",
+  "auth.checkEmailNote": "Ссылка действует 24 часа: если прошло больше, зарегистрируйтесь снова с той же почтой.",
+  "auth.checkEmailHaveAccount":
+    "Если с этим адресом у вас уже есть аккаунт, ссылка не придёт. Войдите или задайте новый пароль.",
+  "auth.setNewPassword": "Задать новый пароль",
+  "auth.emailConfirmed": "Ваш адрес почты подтверждён. Войдите здесь.",
+  "auth.otherLinkNext": "Эта ссылка сработала. Теперь откройте ссылку в другом письме.",
   "auth.registerTitle": "Создайте аккаунт",
   "auth.registerSubtitle": "Ваши тесты, история и лучший результат сохраняются и доступны на любом устройстве.",
   "auth.haveAccount": "Уже есть аккаунт?",
+  "auth.signInToSeeTests": "Уже есть аккаунт? Войдите, чтобы увидеть свои тесты.",
   "auth.orEmailSignUp": "или зарегистрируйтесь по электронной почте",
   "auth.namePlaceholder": "Ваше имя",
   "auth.newPasswordPlaceholder": "Не меньше 8 символов",
@@ -1214,6 +1268,7 @@ const ru: Dictionary = {
     "Если с этой почтой есть аккаунт, ссылка уже в пути. Откройте её в этом браузере, чтобы задать новый пароль. Письмо может прийти не сразу, проверьте и папку «Спам».",
   "auth.resetOtherBrowser":
     "Эта ссылка работает только в том браузере, где вы её запросили, и использовать её снова нельзя. Чтобы задать новый пароль на этом устройстве, запросите новую ссылку ниже и откройте её в этом браузере.",
+  "auth.resetLinkExpired": "Срок действия ссылки истёк, или она уже использована. Запросите новую здесь.",
   "auth.rememberedIt": "Вспомнили пароль?",
   "auth.newPasswordTitle": "Задайте новый пароль",
   "auth.newPasswordSubtitle": "С этим паролем вы будете входить с этого момента.",
@@ -1229,13 +1284,21 @@ const ru: Dictionary = {
     "Выйти из теста? Ваши ответы сохранятся, и вы сможете вернуться к нему со страницы создания теста.",
   "exam.leaveConfirmGuestTimed":
     "Выйти из теста? Ваши ответы сохранятся, и вы сможете вернуться к нему со страницы создания теста. Таймер продолжает идти, пока вас нет.",
+  "exam.leaveConfirmEnded":
+    "Выйти из теста? Вход в аккаунт завершён, поэтому ваши ответы пропадут, если сначала не войти снова.",
+  "exam.signOutConfirm":
+    "У вас есть незаконченный тест. При выходе из аккаунта он и ответы удалятся из этого браузера. Всё равно выйти?",
+  "exam.signInEnded":
+    "Вход в аккаунт завершён. Ваши ответы всё ещё на этой странице. Войдите снова, чтобы сдать тест.",
   "exam.resumeTitle": "У вас есть незаконченный тест",
   "exam.resumeBody":
-    "{title}: отвечено {answered} из {n} вопроса. Если начать новый тест, этот будет заменён.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, этот будет заменён.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, этот будет заменён.",
+    "{title}: отвечено {answered} из {n} вопроса. Если начать новый тест, он может заменить этот.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, он может заменить этот.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, он может заменить этот.",
   "exam.resume": "Продолжить тест",
   "exam.expiredTitle": "Время на этот тест вышло",
   "exam.expiredBody": "{title}: время вышло до того, как тест был сдан, поэтому проверить его уже нельзя.",
   "exam.expiredStartBelow": "Чтобы начать новый тест, выберите предмет и темы ниже.",
+  "exam.unsentTitle": "Время вышло, и этот тест мог не отправиться",
+  "exam.unsentBody": "{title}: попробуйте отправить его ещё раз.",
 
   // Test builder: what each difficulty can draw
   "builder.presetReady": "Готово: {available} из {asked}",
@@ -1311,6 +1374,7 @@ const ru: Dictionary = {
   "builder.untimed": "Без таймера — решать столько, сколько нужно",
   "builder.ready": "{n} вопрос готов|{n} вопроса готовы|{n} вопросов готово",
   "builder.short": "— вы просили {requested}, но для такого выбора в банке есть только {available}",
+  "builder.shortTime": ", поэтому времени будет меньше: {minutes}",
   "builder.noTopic": "Выберите хотя бы одну тему.",
   "builder.building": "Составляем тест...",
   "builder.start": "Начать пробный тест",
@@ -1334,24 +1398,32 @@ const ru: Dictionary = {
   "exam.progress": "Вопрос {current} из {total}, отвечено: {answered}",
   "exam.untimed": "Без ограничения времени",
   "exam.remaining": "осталось",
+  "exam.minutesLeft": "Осталась {n} минута|Осталось {n} минуты|Осталось {n} минут",
   "exam.short":
-    "В банке нашлось только {questions} под ваш выбор, поэтому тест короче, чем вы просили ({requested}).",
+    "Под ваш выбор в банке есть только {questions}, поэтому тест короче, чем вы просили ({requested}).",
+  "exam.shortStudent":
+    "{n} вопрос этого теста больше не доступен, поэтому в нём {questions}.|{n} вопроса этого теста больше не доступны, поэтому в нём {questions}.|{n} вопросов этого теста больше не доступны, поэтому в нём {questions}.",
   "exam.palette": "Перейти к вопросу",
   "exam.dotAnswered": "Вопрос {n}, есть ответ",
   "exam.dotUnanswered": "Вопрос {n}, нет ответа",
   "exam.questionNumber": "Вопрос {n} из {total}.",
   "exam.diagram": "Рисунок к вопросу",
+  "exam.imageRetry": "Загрузить рисунок ещё раз",
+  "exam.options": "Варианты ответа",
   "exam.yourAnswer": "Ваш ответ",
   "exam.writtenPlaceholder":
-    "Напишите ответ здесь. После отправки его прочитает и оценит проверяющий, как это сделал бы учитель.",
+    "Напишите ответ здесь. После отправки его прочитает и оценит ИИ.",
   "exam.shortPlaceholder": "Введите ответ",
+  "exam.numberIsEnough": "Если в ответе число, достаточно написать только его.",
   "exam.timeUpFailed": "Время вышло, но тест не удалось отправить. {reason}",
+  "exam.noRoom": "Не закрывайте эту вкладку и попробуйте ещё раз. В этом браузере нет места, чтобы сохранить ваши ответы.",
   "exam.newTest": "Начать новый тест",
   "exam.sending": "Отправляем...",
   "exam.retry": "Отправить ещё раз",
   "exam.previous": "Назад",
   "exam.next": "Далее",
   "exam.marking": "Проверяем...",
+  "exam.timeUpSending": "Время вышло. Ваш тест отправляется.",
   "exam.stillMarking": "Тест ещё проверяется... Ваши ответы останутся на этой странице, пока результат не будет сохранён.",
   "exam.finish": "Завершить и узнать результат",
   "exam.finishEarly": "Завершить тест",
@@ -1370,12 +1442,16 @@ const ru: Dictionary = {
   "exam.submitNow": "Отправить тест",
   "exam.keepGoing": "Продолжить",
   "exam.pause": "Пауза",
+  "exam.pausing": "Ставим на паузу...",
   "exam.paused": "на паузе",
   "exam.pausedTitle": "Тест на паузе",
   "exam.pausedBody": "Время остановлено, ваши ответы сохранены. Вопросы появятся снова, когда вы продолжите.",
   "exam.unpause": "Продолжить тест",
+  "exam.unpausing": "Продолжаем...",
   "exam.pauseFailed": "Не удалось поставить тест на паузу, время продолжает идти. Попробуйте ещё раз через минуту.",
   "exam.resumeFailed": "Не удалось продолжить тест, время всё ещё остановлено. Попробуйте ещё раз через минуту.",
+  "exam.resumeUnknown":
+    "Не удалось проверить время. Возможно, оно уже идёт, поэтому сразу нажмите «Продолжить тест» ещё раз.",
   "exam.charCount": "{used} / {max} символ|{used} / {max} символа|{used} / {max} символов",
   // "до 21 символа", but "до 4 000 символов".
   "exam.answerCut":
@@ -1392,7 +1468,7 @@ const ru: Dictionary = {
   "results.durationMinutes": "{m} мин {s} с",
   "results.durationSeconds": "{s} с",
   "results.newBest": "Новый личный рекорд! Ваш прошлый лучший результат: {score}.",
-  "results.firstTest": "Первый тест записан. Все следующие будут сравниваться с ним.",
+  "results.firstTest": "Это первый тест, который идёт в ваш лучший результат. Теперь постарайтесь его превзойти.",
   "results.bestSoFar": "Ваш лучший результат пока: {score} ({difficulty}).",
   "results.matchedBest": "Вы повторили свой лучший результат: {score} ({difficulty}).",
   "results.byTopic": "Результаты по темам",
@@ -1409,7 +1485,8 @@ const ru: Dictionary = {
   "results.leftBlank": "Нет ответа",
   "results.markerLookedFor": "Что ожидал проверяющий",
   "results.correctAnswer": "Верный ответ",
-  "results.feedback": "Отзыв учителя:",
+  "results.feedback": "Отзыв ИИ:",
+  "results.feedbackNote": "Этот ответ проверил ИИ, и он может ошибаться. Если оценка кажется неверной, сообщите о проблеме.",
   "results.unmarkedNote":
     "Этот ответ сейчас не удалось проверить, поэтому он никак не влияет на ваш результат.",
   "results.notScored": "Без оценки",
@@ -1429,6 +1506,7 @@ const ru: Dictionary = {
   "ai.privacy": "То, что вы напишете, отправляется в сервис ИИ. Не указывайте имя и другие личные данные.",
   "ai.declined":
     "На это здесь ответить нельзя. Спросите о самом задании. Если вас что-то тревожит, поговорите со взрослым, которому доверяете.",
+  "ai.busy": "Ответ на этот вопрос ещё пишется. Подождите немного и нажмите снова.",
   "ai.tooMany": "За последний час вы запросили много объяснений. Подождите немного и попробуйте снова.",
   "ai.unavailable": "Объяснение ИИ сейчас недоступно. Попробуйте позже.",
   "ai.limit": "ИИ сейчас исчерпал лимит использования. Попробуйте позже.",
@@ -1446,6 +1524,7 @@ const ru: Dictionary = {
   "history.all": "Все попытки",
   "history.climb": "Ваш подъём",
   "history.climbNote": "Каждая точка — это тест, самые ранние слева. Чем выше точка, тем лучше результат, а флаг отмечает ваш лучший тест.",
+  "history.notCounted": "Тест с вопросом, который написал ученик, здесь отмечен точкой, но не считается для лучшего теста и на странице друзей.",
   "history.allSubjects": "Все предметы",
   "history.noneScored": "Здесь пока нет тестов с оценкой.",
 
@@ -1490,6 +1569,7 @@ const ru: Dictionary = {
   "mytests.communityTitle": "Тесты, открытые для всех",
   "mytests.communityHint": "Их создали ученики. Если вопрос кажется неверным, сообщите о нём на странице результатов, и администратор его проверит.",
   "mytests.communityEmpty": "Пока никто не опубликовал тест. Создайте свой и выберите «Все».",
+  "mytests.more": "Показать ещё тесты",
   "mytests.loading": "Загружаем тесты...",
   "mytests.by": "автор: {name}",
   "mytests.visibilityFriends": "Только друзья",
@@ -1508,7 +1588,7 @@ const ru: Dictionary = {
   "mytests.seeTests": "Тесты: {name}",
   "mytests.unavailable": "Для тестов от учеников нужны настоящие аккаунты, а сервер ещё не подключён к базе данных.",
   "mytests.error.gone": "Этого теста больше нет, или он вам недоступен.",
-  "mytests.error.noQuestions": "Ни один вопрос этого теста больше недоступен.",
+  "mytests.error.noQuestions": "Вопросы этого теста больше не доступны.",
   "mytests.error.tooMany": "Можно хранить до 30 тестов. Удалите один, чтобы создать новый.",
   "mytests.error.tooManyPictures": "За последний час вы загрузили много картинок. Подождите немного и попробуйте снова.",
   "friendPage.back": "Назад к друзьям",
@@ -1541,6 +1621,7 @@ const ru: Dictionary = {
   "maker.moveUp": "Выше",
   "maker.moveDown": "Ниже",
   "maker.remove": "Убрать",
+  "maker.removeConfirm": "Убрать этот вопрос? Всё, что вы в нём написали, пропадёт.",
   "maker.type": "Тип ответа",
   "maker.typeChoice": "Один верный вариант",
   "maker.typeMulti": "Несколько верных вариантов",
@@ -1549,6 +1630,8 @@ const ru: Dictionary = {
   "maker.promptHint": "Пишите математику обычным текстом, она будет показана как формула: (x+1)/(x−1), √(12+4√5), x².",
   "maker.preview": "Как это будет выглядеть",
   "maker.options": "Варианты",
+  "maker.tickRight": "(отметьте верный)",
+  "maker.tickAllRight": "(отметьте все верные)",
   "maker.optionN": "Вариант {letter}",
   "maker.addOption": "Добавить вариант",
   "maker.removeOption": "Убрать вариант {letter}",
@@ -1564,13 +1647,16 @@ const ru: Dictionary = {
   "maker.removePicture": "Убрать картинку",
   "maker.uploading": "Загружаем...",
   "maker.pictureAlt": "Картинка к вопросу {n}",
-  "maker.pictureHint": "PNG, JPG или WebP, до 2 МБ.",
+  "maker.pictureHint": "PNG, JPG или WebP, до 15 МБ.",
   "maker.leaveConfirm": "Уйти без сохранения? Изменения в этом тесте пропадут.",
   "maker.pictureNotImage": "Этот файл не картинка PNG, JPG или WebP. Выберите файл изображения.",
-  "maker.pictureTooBig": "Картинка больше 2 МБ. Выберите поменьше.",
+  "maker.pictureTooBig": "Картинка больше 15 МБ. Выберите поменьше.",
   "maker.save": "Сохранить тест",
   "maker.saving": "Сохраняем...",
   "maker.saved": "Сохранено.",
+  "maker.changedElsewhere": "Этот тест изменили в другой вкладке или на другом устройстве после того, как вы открыли его здесь.",
+  "maker.saveAnyway": "Всё равно сохранить эту версию",
+  "maker.openNewer": "Открыть новую версию",
   "maker.back": "Назад к моим тестам",
   "maker.limitReached": "В тесте может быть не больше 30 вопросов.",
   "maker.bankTitle": "Банк вопросов",
@@ -1580,6 +1666,7 @@ const ru: Dictionary = {
   "maker.bankSearchPlaceholder": "Слова из вопроса",
   "maker.bankHint": "Вы видите вопросы без ответов, так же как их увидит тот, кто проходит ваш тест.",
   "maker.bankEmpty": "Подходящих вопросов нет.",
+  "maker.bankCut": "Показано {shown} из {total}. Чтобы найти остальные, выберите тему или воспользуйтесь поиском.",
   "maker.bankLoading": "Загружаем вопросы...",
   "maker.add": "Добавить",
   "maker.added": "Добавлен",
@@ -1591,7 +1678,9 @@ const ru: Dictionary = {
   "maker.check.repeated": "Вопрос {n}: два варианта совпадают.",
   "maker.check.right": "Вопрос {n}: отметьте верный ответ.",
   "maker.check.answer": "Вопрос {n}: напишите верный ответ.",
+  "maker.check.tooLong": "В этом тесте слишком много текста. Сократите вопросы или объяснения либо разделите его на два теста.",
   "maker.signedOut": "Войдите, чтобы создать тест и поделиться им с друзьями.",
+  "maker.draftKept": "Вы вышли из аккаунта. Ваш тест сохранён в этой вкладке и вернётся, когда вы снова войдёте.",
   "report.button": "Сообщить о проблеме",
   "report.buttonAria": "Сообщить о проблеме в вопросе {n}",
   "report.title": "Что не так с этим вопросом?",
@@ -1645,7 +1734,6 @@ const az: Dictionary = {
   "main.bestScore": "Ən yaxşı nəticə",
   "main.noTests": "Hələ test yoxdur",
   "main.climb": "Sizin yüksəlişiniz",
-  "main.climbEmpty": "İlk testiniz baza düşərgənizdir. Sonrakı hər test onunla müqayisə olunur.",
   "main.lastTest": "Son test",
   "main.practiseNext": "Növbəti məşq",
   "main.seeHistory": "Bütün testlər",
@@ -1683,7 +1771,7 @@ const az: Dictionary = {
   "landing.stepBuild": "Keçmiş illərin suallarından test qurun",
   "landing.stepSit": "Əvvəldən sona qədər həll edin",
   "landing.stepSitBody":
-    "Bütün suallara real imtahanda olduğu kimi bir oturuşda cavab verin. Nəticə və izahlar yalnız sonda görünür.",
+    "Bütün suallara real imtahanda olduğu kimi bir oturuşda cavab verin. Nəticə və düzgün cavablar yalnız sonda görünür.",
   "landing.stepReview": "Hər səhvi düzgün cavabı ilə görün",
   "landing.trackProgressBody":
     "Nəyi yaxşılaşdıra biləcəyinizi görmək üçün ballarınıza, test tarixçənizə və səhvlərinizə baxın.",
@@ -1758,7 +1846,7 @@ const az: Dictionary = {
 
   "profile.deleteTitle": "Hesabın silinməsi",
   "profile.deleteBody":
-    "Bu, profilinizi, şəklinizi və həll etdiyiniz bütün testləri həmişəlik silir. Bunu geri qaytarmaq olmur.",
+    "Bu, profilinizi, şəklinizi, dost siyahınızı, həll etdiyiniz bütün testləri və hazırladığınız testləri həmişəlik silir. Hazırladığınız testləri artıq heç kim həll edə bilməyəcək; belə testi artıq həll etmiş şagirdlərin nəticəsi qalır. Bunu geri qaytarmaq olmur.",
   "profile.deleteStart": "Hesabımı sil",
   "profile.deleteConfirmLabel": "Təsdiqləmək üçün e-poçt ünvanınızı yazın",
   "profile.deleteConfirm": "Hesabımı həmişəlik sil",
@@ -1823,11 +1911,13 @@ const az: Dictionary = {
   "friends.bestScore": "Ən yaxşı nəticə",
   "friends.average": "Orta nəticə",
   "friends.lastActive": "Son test",
+  "friends.notCounted": "Şagirdin yazdığı sualı olan testlər bu rəqəmlərdə sayılmır.",
 
   // Profile and username
   "profile.nameEmpty": "Adınızı daxil edin.",
   "profile.nameTooShort": "Bu ad çox qısadır.",
   "profile.nameTooLong": "Bu ad çox uzundur.",
+  "profile.nameReserved": "Bu ad Exampeak-i idarə edən birinin adı kimi görünə bilər. Başqasını seçin.",
 
   "profile.emailTitle": "E-poçt ünvanı",
   "profile.newEmail": "Yeni e-poçt ünvanı",
@@ -1899,6 +1989,8 @@ const az: Dictionary = {
 
   // Sign-in and sign-up
   "app.loading": "Exampeak yüklənir...",
+  "auth.unchecked":
+    "Girişinizi yoxlamaq alınmadı. Hesabdan çıxmamısınız və yarımçıq testiniz saxlanılıb. Bir az sonra yenidən cəhd edin.",
   "auth.loginTitle": "Yenidən xoş gəldiniz",
   "auth.loginSubtitle": "Tarixçənizə və ən yaxşı nəticənizə qayıtmaq üçün daxil olun.",
   "auth.newHere": "Burada yenisiniz?",
@@ -1909,13 +2001,19 @@ const az: Dictionary = {
   "auth.enterPassword": "Şifrənizi daxil edin.",
   "auth.signingIn": "Daxil olunur...",
   "auth.checkEmailTitle": "E-poçtunuzu yoxlayın",
-  "auth.checkEmailBody": "{email} ünvanına təsdiq linki göndərdik. Hesabınızın yaradılmasını tamamlamaq üçün onu açın.",
-  "auth.alreadyConfirmed": "Artıq təsdiq etmisiniz?",
+  "auth.checkEmailBody":
+    "{email} ünvanı burada yenidirsə, ona təsdiq linki göndərdik. Hesabınızın yaradılmasını tamamlamaq üçün onu açın.",
   "auth.checkEmailNote":
-    "Burada başqa heç nə etmək lazım deyil. Link 24 saat etibarlıdır: daha çox vaxt keçibsə, eyni e-poçtla yenidən qeydiyyatdan keçin.",
+    "Link 24 saat etibarlıdır: daha çox vaxt keçibsə, eyni e-poçtla yenidən qeydiyyatdan keçin.",
+  "auth.checkEmailHaveAccount":
+    "Bu ünvanla artıq hesabınız varsa, link gəlməyəcək. Daxil olun və ya yeni şifrə təyin edin.",
+  "auth.setNewPassword": "Yeni şifrə təyin et",
+  "auth.emailConfirmed": "E-poçt ünvanınız təsdiqləndi. Buradan daxil olun.",
+  "auth.otherLinkNext": "Bu link işlədi. İndi o biri məktubdakı linki açın.",
   "auth.registerTitle": "Hesabınızı yaradın",
   "auth.registerSubtitle": "Testləriniz, tarixçəniz və ən yaxşı nəticəniz saxlanılır və istənilən cihazda açılır.",
   "auth.haveAccount": "Artıq hesabınız var?",
+  "auth.signInToSeeTests": "Artıq hesabınız var? Testlərinizi görmək üçün daxil olun.",
   "auth.orEmailSignUp": "və ya e-poçtunuzla qeydiyyatdan keçin",
   "auth.namePlaceholder": "Adınız",
   "auth.newPasswordPlaceholder": "Ən azı 8 simvol",
@@ -1965,7 +2063,7 @@ const az: Dictionary = {
   "legal.privacy": "Məxfilik",
   "legal.terms": "İstifadə şərtləri",
   "legal.signUpNotice":
-    "Hesab yaratmaqla {terms} qəbul edirsiniz. Nəyi saxladığımız və onu necə silmək olduğu {privacy} yazılıb.",
+    "Hesab yaratmaqla {terms} qəbul edirsiniz. Nəyi saxladığımız və onu necə silə biləcəyiniz {privacy} yazılıb.",
   "legal.termsInline": "istifadə şərtlərini",
   "legal.privacyInline": "məxfilik səhifəsində",
   "legal.newTab": "(yeni tabda açılır)",
@@ -1980,6 +2078,7 @@ const az: Dictionary = {
     "Bu e-poçtla hesab varsa, link yoldadır. Yeni şifrə seçmək üçün onu bu brauzerdə açın. Məktub bir az gecikə bilər, «Spam» qovluğunu da yoxlayın.",
   "auth.resetOtherBrowser":
     "Bu link yalnız onu istədiyiniz brauzerdə işləyir və onu yenidən istifadə etmək olmaz. Bu cihazda yeni şifrə seçmək üçün aşağıda yeni link istəyin və onu bu brauzerdə açın.",
+  "auth.resetLinkExpired": "Linkin müddəti bitib və ya o artıq istifadə olunub. Yenisini burada istəyin.",
   "auth.rememberedIt": "Yadınıza düşdü?",
   "auth.newPasswordTitle": "Yeni şifrə seçin",
   "auth.newPasswordSubtitle": "Bundan sonra bu şifrə ilə daxil olacaqsınız.",
@@ -1995,12 +2094,20 @@ const az: Dictionary = {
     "Testdən çıxırsınız? Cavablarınız saxlanılır, ona test yaratma səhifəsindən qayıda bilərsiniz.",
   "exam.leaveConfirmGuestTimed":
     "Testdən çıxırsınız? Cavablarınız saxlanılır, ona test yaratma səhifəsindən qayıda bilərsiniz. Siz yoxkən taymer işləməyə davam edir.",
+  "exam.leaveConfirmEnded":
+    "Testdən çıxırsınız? Hesabınıza giriş bitib, ona görə əvvəlcə yenidən daxil olmasanız, cavablarınız itəcək.",
+  "exam.signOutConfirm":
+    "Yarımçıq testiniz var. Hesabdan çıxsanız, test və cavablarınız bu brauzerdən silinəcək. Yenə də çıxılsın?",
+  "exam.signInEnded":
+    "Hesabınıza giriş bitib. Cavablarınız hələ bu səhifədədir. Testi təhvil vermək üçün yenidən daxil olun.",
   "exam.resumeTitle": "Yarımçıq testiniz var",
-  "exam.resumeBody": "{title}: {n} sualdan {answered} cavablandırılıb. Yeni test başlasanız, bu test onunla əvəz olunacaq.",
+  "exam.resumeBody": "{title}: {n} sualdan {answered} cavablandırılıb. Yeni test başlasanız, o, bu testi əvəz edə bilər.",
   "exam.resume": "Testə davam et",
   "exam.expiredTitle": "Bu testin vaxtı bitdi",
   "exam.expiredBody": "{title}: vaxt bitənə qədər test təhvil verilmədi, ona görə onu artıq yoxlamaq olmaz.",
   "exam.expiredStartBelow": "Yeni test başlamaq üçün aşağıda fənni və mövzuları seçin.",
+  "exam.unsentTitle": "Vaxt bitdi və bu test göndərilməmiş ola bilər",
+  "exam.unsentBody": "{title}: onu yenidən göndərməyə çalışın.",
 
   // Test builder: what each difficulty can draw
   "builder.presetReady": "Hazırdır: {asked} sualdan {available}",
@@ -2076,6 +2183,7 @@ const az: Dictionary = {
   "builder.untimed": "Taymersiz — nə qədər lazımdırsa, o qədər",
   "builder.ready": "{n} sual hazırdır",
   "builder.short": "— siz {requested} istədiniz, amma bu seçim üçün bankda cəmi {available} sual var",
+  "builder.shortTime": ", ona görə vaxt {minutes} olacaq",
   "builder.noTopic": "Ən azı bir mövzu seçin.",
   "builder.building": "Test hazırlanır...",
   "builder.start": "Sınaq testinə başla",
@@ -2088,8 +2196,8 @@ const az: Dictionary = {
   "builder.sector.az": "Azərbaycan bölməsi",
   "builder.sector.ru": "Rus bölməsi",
   "builder.mockMissing":
-    "Hələlik “{subject}” üzrə sual yoxdur, ona görə bu sınaqda indilik yalnız digər fənlərdən suallar var.",
-  "builder.subjectEmpty": "Hələlik “{subject}” üzrə sual yoxdur. Suallar əlavə olunur, indilik başqa fənn seçin.",
+    "Hələlik «{subject}» üzrə sual yoxdur, ona görə bu sınaqda indilik yalnız digər fənlərdən suallar var.",
+  "builder.subjectEmpty": "Hələlik «{subject}» üzrə sual yoxdur. Suallar əlavə olunur, indilik başqa fənn seçin.",
   "builder.customDifficulty": "Sualların çətinliyi",
   "builder.customDifficulty.mixed": "Qarışıq",
   "builder.customDifficultyHint": "Qarışıq: hər çətinlikdən suallar",
@@ -2099,24 +2207,32 @@ const az: Dictionary = {
   "exam.progress": "Sual {current} / {total}, cavablanıb: {answered}",
   "exam.untimed": "Vaxt məhdudiyyəti yoxdur",
   "exam.remaining": "qalıb",
+  "exam.minutesLeft": "{n} dəqiqə qalıb",
   "exam.short":
     "Bankda seçiminizə uyğun cəmi {questions} tapıldı, ona görə bu test istədiyiniz {requested} sualdan qısadır.",
+  "exam.shortStudent":
+    "Bu testin {n} sualı artıq mövcud deyil, ona görə testdə {questions} var.",
   "exam.palette": "Suala keç",
   "exam.dotAnswered": "Sual {n}, cavablanıb",
   "exam.dotUnanswered": "Sual {n}, cavabsız",
   "exam.questionNumber": "Sual {n} / {total}.",
   "exam.diagram": "Sualın şəkli",
+  "exam.imageRetry": "Şəkli yenidən yüklə",
+  "exam.options": "Cavab variantları",
   "exam.yourAnswer": "Cavabınız",
   "exam.writtenPlaceholder":
-    "Cavabınızı bura yazın. Göndərdikdən sonra onu müəllim kimi yoxlayan qiymətləndirici oxuyacaq.",
+    "Cavabınızı bura yazın. Göndərdikdən sonra onu süni intellekt oxuyub qiymətləndirəcək.",
   "exam.shortPlaceholder": "Cavabınızı yazın",
+  "exam.numberIsEnough": "Cavab ədəddirsə, təkcə ədədi yazmaq kifayətdir.",
   "exam.timeUpFailed": "Vaxt bitdi, amma testi göndərmək mümkün olmadı. {reason}",
+  "exam.noRoom": "Bu vərəqi bağlamayın və yenidən cəhd edin. Bu brauzerdə cavablarınızı saxlamağa yer yoxdur.",
   "exam.newTest": "Yeni testə başla",
   "exam.sending": "Göndərilir...",
   "exam.retry": "Yenidən göndər",
   "exam.previous": "Əvvəlki",
   "exam.next": "Növbəti",
   "exam.marking": "Yoxlanılır...",
+  "exam.timeUpSending": "Vaxt bitdi. Testiniz təhvil verilir.",
   "exam.stillMarking": "Testiniz hələ yoxlanılır... Nəticə yadda saxlanılana qədər cavablarınız bu səhifədə qalır.",
   "exam.finish": "Bitir və nəticəyə bax",
   "exam.finishEarly": "Testi bitir",
@@ -2133,12 +2249,16 @@ const az: Dictionary = {
   "exam.submitNow": "Testi göndər",
   "exam.keepGoing": "Davam et",
   "exam.pause": "Fasilə",
+  "exam.pausing": "Fasilə verilir...",
   "exam.paused": "fasilədə",
   "exam.pausedTitle": "Testə fasilə verilib",
   "exam.pausedBody": "Vaxt dayandırılıb, cavablarınız saxlanılır. Davam etdikdə suallar yenidən görünəcək.",
   "exam.unpause": "Testə davam et",
+  "exam.unpausing": "Davam edilir...",
   "exam.pauseFailed": "Testə fasilə vermək alınmadı, vaxt hələ də gedir. Bir az sonra yenidən cəhd edin.",
   "exam.resumeFailed": "Testə davam etmək alınmadı, vaxt hələ də dayanıb. Bir az sonra yenidən cəhd edin.",
+  "exam.resumeUnknown":
+    "Vaxtı yoxlamaq alınmadı. O artıq gedə bilər, ona görə indi yenidən «Testə davam et» düyməsini basın.",
   "exam.charCount": "{used} / {max} simvol",
   "exam.answerCut":
     "Cavabınız {max} simvola qədər qısaldıldı: cavab bundan uzun ola bilməz. Sığmayan hissə əlavə olunmadı.",
@@ -2154,7 +2274,7 @@ const az: Dictionary = {
   "results.durationMinutes": "{m} dəq {s} san",
   "results.durationSeconds": "{s} san",
   "results.newBest": "Yeni şəxsi rekord! Əvvəlki ən yaxşı nəticəniz: {score}.",
-  "results.firstTest": "İlk test qeydə alındı. Bundan sonrakılar onunla müqayisə ediləcək.",
+  "results.firstTest": "Bu, ən yaxşı nəticəniz üçün sayılan ilk testdir. İndi onu keçməyə çalışın.",
   "results.bestSoFar": "İndiyə qədər ən yaxşı nəticəniz: {score} ({difficulty}).",
   "results.matchedBest": "Ən yaxşı nəticənizi təkrarladınız: {score} ({difficulty}).",
   "results.byTopic": "Mövzular üzrə nəticələr",
@@ -2171,7 +2291,8 @@ const az: Dictionary = {
   "results.leftBlank": "Cavab verilməyib",
   "results.markerLookedFor": "Qiymətləndiricinin gözlədiyi",
   "results.correctAnswer": "Düzgün cavab",
-  "results.feedback": "Müəllimin rəyi:",
+  "results.feedback": "Süni intellektin rəyi:",
+  "results.feedbackNote": "Bu cavabı süni intellekt yoxlayıb və o, səhv edə bilər. Bal səhv görünürsə, problemi bildirin.",
   "results.unmarkedNote":
     "Bu cavabı hələlik yoxlamaq mümkün olmadı, ona görə nəticənizə heç bir təsiri yoxdur.",
   "results.notScored": "Qiymətləndirilməyib",
@@ -2180,7 +2301,7 @@ const az: Dictionary = {
   "results.why": "İzah:",
   "ai.hint": "«Süni intellektlə izah et» düyməsi sualı və cavabınızı, adınız olmadan, süni intellekt xidmətinə (Google-un Gemini və ya OpenAI-ın ChatGPT xidmətinə) göndərir.",
   "ai.explain": "Süni intellektlə izah et",
-  "ai.explainAria": "{n}-ci sualı süni intellektlə izah et",
+  "ai.explainAria": "{n} nömrəli sualı süni intellektlə izah et",
   "ai.thinking": "Düşünür...",
   "ai.you": "Sualınız:",
   "ai.note": "Bunu süni intellekt yazıb və o, səhv edə bilər. İzah göstərilən cavabla uyğun gəlmirsə, problemi bildirin.",
@@ -2191,6 +2312,7 @@ const az: Dictionary = {
   "ai.privacy": "Yazdıqlarınız süni intellekt xidmətinə göndərilir. Adınızı və ya şəxsi məlumat yazmayın.",
   "ai.declined":
     "Buna burada cavab vermək olmur. Sualın özü haqqında soruşun. Sizi narahat edən bir şey varsa, güvəndiyiniz bir böyüklə danışın.",
+  "ai.busy": "Bu suala cavab hələ yazılır. Bir az gözləyin və yenidən basın.",
   "ai.tooMany": "Son bir saatda çoxlu izah istəmisiniz. Bir az gözləyin və yenidən cəhd edin.",
   "ai.unavailable": "Süni intellektin izahı hazırda əlçatan deyil. Sonra yenidən cəhd edin.",
   "ai.limit": "Süni intellekt hazırda istifadə limitinə çatıb. Sonra yenidən cəhd edin.",
@@ -2208,6 +2330,7 @@ const az: Dictionary = {
   "history.all": "Bütün cəhdlər",
   "history.climb": "Sizin yüksəlişiniz",
   "history.climbNote": "Hər nöqtə bir testdir, ən köhnələri soldadır. Nöqtə nə qədər yüksəkdirsə, nəticə o qədər yaxşıdır, bayraq isə ən yaxşı testinizi göstərir.",
+  "history.notCounted": "Şagirdin yazdığı sualı olan test burada nöqtə kimi göstərilir, amma ən yaxşı test üçün və Dostlar səhifəsində sayılmır.",
   "history.allSubjects": "Bütün fənlər",
   "history.noneScored": "Burada hələ balı olan test yoxdur.",
 
@@ -2252,6 +2375,7 @@ const az: Dictionary = {
   "mytests.communityTitle": "Hamı üçün dərc olunmuş testlər",
   "mytests.communityHint": "Bunları şagirdlər hazırlayıb. Sual səhv görünürsə, nəticələr səhifəsində bildirin, admin yoxlayacaq.",
   "mytests.communityEmpty": "Hələ heç kim test dərc etməyib. Bir test hazırlayın və «Hamı» seçin.",
+  "mytests.more": "Daha çox test göstər",
   "mytests.loading": "Testlər yüklənir...",
   "mytests.by": "müəllif: {name}",
   "mytests.visibilityFriends": "Yalnız dostlar",
@@ -2274,7 +2398,7 @@ const az: Dictionary = {
   "mytests.error.tooMany": "Ən çox 30 test saxlaya bilərsiniz. Yenisini hazırlamaq üçün birini silin.",
   "mytests.error.tooManyPictures": "Son bir saatda çoxlu şəkil əlavə etmisiniz. Bir az gözləyin və yenidən cəhd edin.",
   "friendPage.back": "Dostlara qayıt",
-  "friendPage.testsTitle": "{name} hazırladığı testlər",
+  "friendPage.testsTitle": "{name} tərəfindən hazırlanmış testlər",
   "friendPage.empty": "{name} hələ test hazırlamayıb.",
   "friendPage.notFriends": "Bu şagird dostlarınız arasında deyil.",
   "friendPage.loading": "Yüklənir...",
@@ -2303,6 +2427,7 @@ const az: Dictionary = {
   "maker.moveUp": "Yuxarı",
   "maker.moveDown": "Aşağı",
   "maker.remove": "Sil",
+  "maker.removeConfirm": "Bu sual silinsin? Onda yazdıqlarınız itəcək.",
   "maker.type": "Cavab növü",
   "maker.typeChoice": "Bir düzgün variant",
   "maker.typeMulti": "Bir neçə düzgün variant",
@@ -2311,6 +2436,8 @@ const az: Dictionary = {
   "maker.promptHint": "Riyaziyyatı adi mətnlə yazın, düstur kimi göstəriləcək: (x+1)/(x−1), √(12+4√5), x².",
   "maker.preview": "Necə görünəcək",
   "maker.options": "Variantlar",
+  "maker.tickRight": "(düzgün olanı qeyd edin)",
+  "maker.tickAllRight": "(bütün düzgün olanları qeyd edin)",
   "maker.optionN": "Variant {letter}",
   "maker.addOption": "Variant əlavə et",
   "maker.removeOption": "{letter} variantını sil",
@@ -2325,14 +2452,17 @@ const az: Dictionary = {
   "maker.changePicture": "Şəkli dəyiş",
   "maker.removePicture": "Şəkli sil",
   "maker.uploading": "Yüklənir...",
-  "maker.pictureAlt": "{n}-ci sualın şəkli",
-  "maker.pictureHint": "PNG, JPG və ya WebP, 2 MB-a qədər.",
+  "maker.pictureAlt": "{n} nömrəli sualın şəkli",
+  "maker.pictureHint": "PNG, JPG və ya WebP, 15 MB-a qədər.",
   "maker.leaveConfirm": "Yadda saxlamadan çıxılsın? Bu testdəki dəyişikliklər itəcək.",
   "maker.pictureNotImage": "Bu fayl PNG, JPG və ya WebP şəkli deyil. Şəkil faylı seçin.",
-  "maker.pictureTooBig": "Şəkil 2 MB-dan böyükdür. Daha kiçik şəkil seçin.",
+  "maker.pictureTooBig": "Şəkil 15 MB-dan böyükdür. Daha kiçik şəkil seçin.",
   "maker.save": "Testi yadda saxla",
   "maker.saving": "Yadda saxlanılır...",
   "maker.saved": "Yadda saxlanıldı.",
+  "maker.changedElsewhere": "Siz bu testi burada açandan sonra o, başqa vərəqdə və ya başqa cihazda dəyişdirilib.",
+  "maker.saveAnyway": "Yenə də bu versiyanı saxla",
+  "maker.openNewer": "Yeni versiyanı aç",
   "maker.back": "Testlərimə qayıt",
   "maker.limitReached": "Testdə ən çox 30 sual ola bilər.",
   "maker.bankTitle": "Sual bankı",
@@ -2342,6 +2472,7 @@ const az: Dictionary = {
   "maker.bankSearchPlaceholder": "Sualdakı sözlər",
   "maker.bankHint": "Sualları cavabsız görürsünüz, testinizi keçən şəxs kimi.",
   "maker.bankEmpty": "Uyğun sual yoxdur.",
+  "maker.bankCut": "{total} sualdan {shown} göstərilir. Qalanlarını tapmaq üçün mövzu seçin və ya axtarın.",
   "maker.bankLoading": "Suallar yüklənir...",
   "maker.add": "Əlavə et",
   "maker.added": "Əlavə edildi",
@@ -2353,9 +2484,11 @@ const az: Dictionary = {
   "maker.check.repeated": "Sual {n}: iki variant eynidir.",
   "maker.check.right": "Sual {n}: düzgün cavabı qeyd edin.",
   "maker.check.answer": "Sual {n}: düzgün cavabı yazın.",
+  "maker.check.tooLong": "Bu testdə mətn çox uzundur. Bəzi sualları və ya izahları qısaldın, yaxud onu iki testə bölün.",
   "maker.signedOut": "Test hazırlamaq və dostlarınızla paylaşmaq üçün daxil olun.",
+  "maker.draftKept": "Hesabdan çıxmısınız. Testiniz bu vərəqdə saxlanılıb və yenidən daxil olanda qayıdacaq.",
   "report.button": "Problemi bildir",
-  "report.buttonAria": "{n}-ci sualda problemi bildir",
+  "report.buttonAria": "{n} nömrəli sualda problemi bildir",
   "report.title": "Bu sualda nə səhvdir?",
   "report.reason.wrong-answer": "Göstərilən düzgün cavab səhvdir",
   "report.reason.no-correct-answer": "Heç bir variant düzgün deyil",

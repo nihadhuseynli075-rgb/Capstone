@@ -64,6 +64,17 @@ async function main() {
   );
   console.log(`        storage mode: ${health.body.storageMode}`);
 
+  // Everything below adds questions, tests and a picture, and takes only some
+  // of them away again. Against a real database they would stay, ready for
+  // students. smoke-supabase.mjs sets the flag: its database is a stand-in.
+  if (health.body.storageMode !== "memory" && process.env.SMOKE_ALLOW_DATABASE !== "1") {
+    console.error(
+      "\nStopped before writing anything: this API is connected to a database, and these checks leave made-up questions in it.\n" +
+        "Run the API without SUPABASE_SECRET_KEY for this, or use: npm run smoke:supabase"
+    );
+    process.exit(1);
+  }
+
   section("Admin authentication");
   const badLogin = await call("/api/admin/login", {
     method: "POST",

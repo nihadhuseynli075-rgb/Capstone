@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { GoogleMark, useLeavingForGoogle } from "../auth/GoogleButton";
 import { useLanguage } from "../../lib/i18n";
-import { errorText, redirectErrorText } from "./profileText";
+import { errorText, redirectErrorText, type Message } from "./profileText";
 import { useProfile } from "./ProfileContext";
 import { IconEmail } from "../../components/icons";
 
@@ -20,7 +20,7 @@ export function SignInMethodsPanel() {
   const { noteSignInEnded } = useProfile();
   const [leaving, setLeaving] = useLeavingForGoogle();
   const [disconnecting, setDisconnecting] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<({ ok: boolean } & Message) | null>(null);
 
   // Back from connecting Google: say how it went.
   useEffect(() => {
@@ -28,11 +28,11 @@ export function SignInMethodsPanel() {
 
     setNotice(
       redirectResult.error
-        ? { ok: false, text: redirectErrorText(redirectResult, t) }
-        : { ok: true, text: t("profile.googleConnected") }
+        ? { ok: false, text: (t) => redirectErrorText(redirectResult, t) }
+        : { ok: true, text: (t) => t("profile.googleConnected") }
     );
     clearRedirectResult();
-  }, [redirectResult, clearRedirectResult, t]);
+  }, [redirectResult, clearRedirectResult]);
 
   if (!user) return null;
 
@@ -49,7 +49,7 @@ export function SignInMethodsPanel() {
     } catch (cause) {
       setLeaving(false);
       // A sign-in that has ended is said at the top of the page (see noteSignInEnded).
-      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: errorText(cause, t) });
+      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: (t) => errorText(cause, t) });
     }
   }
 
@@ -61,9 +61,9 @@ export function SignInMethodsPanel() {
 
     try {
       await unlinkGoogle();
-      setNotice({ ok: true, text: t("profile.googleDisconnected") });
+      setNotice({ ok: true, text: (t) => t("profile.googleDisconnected") });
     } catch (cause) {
-      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: errorText(cause, t) });
+      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: (t) => errorText(cause, t) });
     } finally {
       setDisconnecting(false);
     }
@@ -76,7 +76,7 @@ export function SignInMethodsPanel() {
 
       {notice && (
         <p className={notice.ok ? "success-banner" : "error-banner"} role={notice.ok ? "status" : "alert"}>
-          {notice.text}
+          {notice.text(t)}
         </p>
       )}
 

@@ -16,7 +16,7 @@
 const PHOTO_SIZE = 320;
 
 /** Beyond this a file is not worth decoding in the browser at all. */
-const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
+export const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
 
 export type PhotoProblem = "not-image" | "too-large" | "unreadable";
 
@@ -37,7 +37,7 @@ export class PhotoError extends Error {
  * until the page is next drawn, so choosing a photo and then switching tabs,
  * or a phone locking its screen, left it waiting indefinitely.
  */
-function loadImage(address: string): Promise<HTMLImageElement> {
+export function loadImage(address: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);

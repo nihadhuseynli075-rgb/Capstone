@@ -12,8 +12,12 @@ import {
 import { ResumeTestBanner } from "../components/ResumeTestBanner";
 import { SubjectShortcuts } from "../components/SubjectShortcuts";
 import { useAuth } from "../features/auth/AuthContext";
+import { SignInAgainButton } from "../features/auth/SignInAgainButton";
+import { useClaimedHistoryVersion } from "../features/auth/useHistoryClaim";
+import { needsSignInAgain } from "../features/profile/profileText";
 import { useProfile } from "../features/profile/ProfileContext";
 import { useLanguage, type TranslationKey } from "../lib/i18n";
+import { testErrorText } from "../lib/testText";
 import { fetchHistory, isScored } from "../services/testsApi";
 import "../styles/dashboard.css";
 
@@ -74,6 +78,11 @@ export function MainPage() {
 
   const [attempts, setAttempts] =
     useState<AttemptSummary[] | null>(null);
+  // Why the figures could not be read, worded when shown.
+  const [error, setError] = useState<unknown>(null);
+  const [retries, setRetries] = useState(0);
+  // Guest tests moved onto the account after the figures were read: read them again.
+  const claimedVersion = useClaimedHistoryVersion();
 
   // Held until the session is known, so the tiles are not filled in with the
   // guest key's history and then corrected a moment later.
@@ -81,6 +90,7 @@ export function MainPage() {
     if (!ready) return;
 
     let active = true;
+    setError(null);
 
     fetchHistory()
       .then((rows) => {
@@ -88,16 +98,17 @@ export function MainPage() {
           setAttempts(rows);
         }
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
+        // Figures already on the screen stay there.
         if (active) {
-          setAttempts([]);
+          setError(cause);
         }
       });
 
     return () => {
       active = false;
     };
-  }, [ready, user?.id]);
+  }, [ready, user?.id, claimedVersion, retries]);
 
   // A test where nothing could be marked has no score, so it is neither a
   // test taken nor a best here, as in a friend's figures (see isScored).
@@ -169,8 +180,22 @@ export function MainPage() {
               page. Placeholders while loading so the banner does not jump when
               the figures arrive, and nothing once it is known there is nothing
               to show: "0" and "No tests yet" told a new student nothing. */}
-          {(attempts === null ||
-            hasHistory) && (
+          {attempts === null && error !== null && (
+            <p role="alert">
+              {testErrorText(error, t)}{" "}
+              {needsSignInAgain(error) ? (
+                <SignInAgainButton />
+              ) : (
+                <button type="button" className="link-button" onClick={() => setRetries((count) => count + 1)}>
+                  {t("profile.retry")}
+                </button>
+              )}
+            </p>
+          )}
+
+          {(attempts === null
+            ? error === null
+            : hasHistory) && (
             <dl className="greeting-stats">
               <div className="greeting-stat">
                 <dt>{t("main.testsTaken")}</dt>

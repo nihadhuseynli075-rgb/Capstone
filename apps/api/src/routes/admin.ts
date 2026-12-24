@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
-import type { PassageDraft, QuestionDraft, QuestionReport, StudentQuestionType } from "@grade9/shared";
+import type { ExamPassage, Passage, PassageDraft, QuestionDraft, QuestionReport, StudentQuestionType } from "@grade9/shared";
 import {
   aiQuestionLimits,
   decodeAnswerSet,
@@ -20,9 +21,12 @@ import { supabaseAdmin } from "../lib/supabaseAdmin";
 import { login, logout, requireAdmin } from "../modules/admin/adminAuth";
 import {
   bankSummary,
+  createQuestionOnce,
   createQuestions,
   deleteQuestion,
   listQuestions,
+  listQuestionsForImport,
+  renumberPassages,
   saveImportedQuestions,
   updateQuestion
 } from "../repositories/questionRepository";
@@ -31,11 +35,14 @@ import {
   deletePassage,
   getPassage,
   listPassages,
+  giveSheetId,
   passagesByRef,
+  passagesOfQuestions,
   savePassagesByRef,
   updatePassage
 } from "../repositories/passageRepository";
 import { writeQuestions } from "../services/aiQuestions";
+import { anotherPapersPassage, isTitledPassage, planImport, planPassages, type FieldChange, type ImportNote } from "../services/importPlan";
 import { checkWrittenMarking } from "../services/writtenMarking";
 import { createLoginLimiter } from "../services/loginLimiter";
 import { aiClientFromEnv, aiModel, aiProvider } from "../services/aiClient";
@@ -48,8 +55,7 @@ import { setVisibility, testsById } from "../repositories/studentTestRepository"
 import {
   importPassagesFromCsv,
   importQuestionsFromCsv,
-  looksLikePassageSheet,
-  planImport
+  looksLikePassageSheet
 } from "../services/questionImport";
 import { translationProblems } from "../services/questionTranslations";
 
@@ -413,6 +419,21 @@ async function passageProblem(draft: Pick<QuestionDraft, "passageId" | "subjectI
   return null;
 }
 
+/**
+ * What the form sends beside the question itself, both optional so that a page
+ * from before them still saves: the id a new question is to have, the same
+ * with every try, and the updatedAt of the version an edit began from.
+ */
+const saveSchema = z.object({
+  id: z.guid().optional(),
+  updatedAt: z.iso.datetime({ offset: true }).optional()
+});
+
+const changedElsewhere = {
+  code: "changed-elsewhere",
+  message: "This was changed after you opened it, perhaps in another tab, so your changes were not saved."
+};
+
 adminRouter.post("/questions", requireAdmin, async (request, response, next) => {
   const parsed = questionSchema.safeParse(request.body);
 
@@ -420,11 +441,15 @@ adminRouter.post("/questions", requireAdmin, async (request, response, next) => 
     return response.status(400).json(invalidQuestion(parsed.error));
   }
 
+  const save = saveSchema.safeParse(request.body);
+  if (!save.success) return response.status(400).json({ message: "That question is not valid yet." });
+
   try {
     const problem = await passageProblem(parsed.data);
     if (problem) return response.status(400).json({ message: problem });
 
-    const [question] = await createQuestions([parsed.data as QuestionDraft]);
+    const draft = parsed.data as QuestionDraft;
+    const question = save.data.id ? await createQuestionOnce(save.data.id, draft) : (await createQuestions([draft]))[0];
     response.status(201).json({ question });
   } catch (error) {
     next(error);
@@ -521,14 +546,23 @@ adminRouter.put("/questions/:id", requireAdmin, async (request, response, next) 
     return response.status(400).json(invalidQuestion(parsed.error));
   }
 
+  const save = saveSchema.safeParse(request.body);
+  if (!save.success) return response.status(400).json({ message: "That question is not valid yet." });
+
   try {
     const problem = await passageProblem(parsed.data);
     if (problem) return response.status(400).json({ message: problem });
 
-    const question = await updateQuestion(request.params.id, parsed.data as QuestionDraft);
+    // Beside the question, not part of it: a question waiting for its picture needs none after all.
+    const noPicture = request.body.noPicture === true;
+    const question = await updateQuestion(request.params.id, parsed.data as QuestionDraft, {
+      openedAt: save.data.updatedAt,
+      noPicture
+    });
     if (!question) {
       return response.status(404).json({ message: "Question not found." });
     }
+    if (question === "changed") return response.status(409).json(changedElsewhere);
     response.json({ question });
   } catch (error) {
     next(error);
@@ -600,8 +634,11 @@ adminRouter.post("/passages", requireAdmin, async (request, response, next) => {
   const parsed = passageSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json(invalidPassage(parsed.error));
 
+  const save = saveSchema.safeParse(request.body);
+  if (!save.success) return response.status(400).json({ message: "That passage is not valid yet." });
+
   try {
-    const passage = await createPassage(parsed.data as PassageDraft);
+    const passage = await createPassage(parsed.data as PassageDraft, save.data.id);
     response.status(201).json({ passage });
   } catch (error) {
     next(error);
@@ -611,6 +648,9 @@ adminRouter.post("/passages", requireAdmin, async (request, response, next) => {
 adminRouter.put("/passages/:id", requireAdmin, async (request, response, next) => {
   const parsed = passageSchema.safeParse(request.body);
   if (!parsed.success) return response.status(400).json(invalidPassage(parsed.error));
+
+  const save = saveSchema.safeParse(request.body);
+  if (!save.success) return response.status(400).json({ message: "That passage is not valid yet." });
 
   try {
     const existing = await getPassage(request.params.id);
@@ -628,8 +668,9 @@ adminRouter.put("/passages/:id", requireAdmin, async (request, response, next) =
       }
     }
 
-    const passage = await updatePassage(request.params.id, parsed.data as PassageDraft);
+    const passage = await updatePassage(request.params.id, parsed.data as PassageDraft, save.data.updatedAt);
     if (!passage) return response.status(404).json({ message: "Passage not found." });
+    if (passage === "changed") return response.status(409).json(changedElsewhere);
     response.json({ passage });
   } catch (error) {
     next(error);
@@ -646,35 +687,63 @@ adminRouter.delete("/passages/:id", requireAdmin, async (request, response, next
   }
 });
 
+/** What an import would change about one question or passage already in the bank. */
+interface ImportChange {
+  row: number;
+  /** Which question or passage, in its own words. */
+  what: string;
+  fields: FieldChange[];
+}
+
+const shortText = (text: string) => (text.length > 120 ? `${text.slice(0, 120)}…` : text);
+
+/** What an import would write, in short: the page sends it back, so that nothing else is saved than the list it showed. */
+const fingerprint = (plan: unknown, added: number) => `${createHash("sha256").update(JSON.stringify(plan)).digest("hex")}:${added}`;
+
+/**
+ * Whether the bank has changed since the list the admin agreed to was made, so
+ * that a new one has to be shown: values would be replaced, or more would be
+ * added than that list said (a question deleted meanwhile comes back as new).
+ */
+function isStale(seen: string | undefined, planned: string, replaces: boolean): boolean {
+  if (seen === undefined || seen === planned) return false;
+  const added = (list: string) => Number(list.split(":")[1]);
+  return replaces || added(planned) > added(seen);
+}
+
 /**
  * Saves the passages of a Reading texts sheet and builds the import response.
  *
  * A passage the bank already holds under the same sheet id is updated, so the
- * sheet can be fixed and sent again. When the sheet names no subject, the
- * subject of the passage already in the bank is kept rather than guessed again.
+ * sheet can be fixed and sent again, unless it is another paper's (see
+ * planPassages). With `preview` nothing is saved.
  */
-async function importPassageSheet(csv: string) {
+async function importPassageSheet(csv: string, askedToPreview: boolean, seen?: string) {
   const sheet = importPassagesFromCsv(csv);
-  const existing = await passagesByRef(sheet.passages.map((item) => item.externalRef));
-  const saved = await savePassagesByRef(
-    sheet.passages.map((item) => ({
-      externalRef: item.externalRef,
-      draft: {
-        ...item.draft,
-        subjectId: item.subjectGiven ? item.draft.subjectId : (existing.get(item.externalRef)?.subjectId ?? item.draft.subjectId)
-      }
-    }))
-  );
+  const plan = planPassages(sheet.passages, await passagesByRef(sheet.passages.map((item) => item.externalRef)));
+  const planned = fingerprint(plan.save, plan.save.filter((item) => item.existing === null).length);
+  const preview = askedToPreview || isStale(seen, planned, plan.save.some((item) => item.changes.length > 0));
+  const saved = preview ? null : await savePassagesByRef(plan.save);
+  const changed = plan.save.filter((item) => item.changes.length > 0);
+  const errors = [...sheet.errors, ...plan.errors].sort((a, b) => a.row - b.row);
 
   return {
+    preview,
+    planned,
     importedCount: 0,
     updatedCount: 0,
-    skippedCount: sheet.headerProblem ? 0 : sheet.errors.length,
-    errors: sheet.errors,
+    unchangedCount: 0,
+    skippedCount: sheet.headerProblem ? 0 : errors.length,
+    errors,
     duplicateRows: [] as number[],
+    exampleRows: [] as number[],
     draftRows: [] as Array<{ row: number; reason: string }>,
-    passagesCreated: saved.created,
-    passagesUpdated: saved.updated,
+    notes: [] as ImportNote[],
+    changes: changed.map(
+      (item): ImportChange => ({ row: item.row, what: `Passage "${shortText(item.existing?.title ?? "")}"`, fields: item.changes })
+    ),
+    passagesCreated: saved ? saved.created : plan.save.filter((item) => item.existing === null).length,
+    passagesUpdated: saved ? saved.updated : changed.length,
     questions: []
   };
 }
@@ -688,8 +757,14 @@ async function importPassageSheet(csv: string) {
  *
  * Rows already in the bank are left out and listed, so the whole sheet can be
  * pasted again once the bad rows are fixed without the good ones going in twice.
- * A row that carries its paper's date, variant and question number is not left
- * out but updated, which is how a sheet is corrected and sent again.
+ * A row that carries its paper's date, sector, variant and question number is
+ * not left out but updated, which is how a sheet is corrected and sent again.
+ * An update writes only the cells that are filled in (see importPlan.ts).
+ *
+ * With `preview` nothing is saved: the same answer says what would be, and
+ * `changes` lists every value in the bank that would be replaced, so the page
+ * can ask first. Going ahead sends the `planned` of that answer as `seen`: when
+ * the bank has changed since, nothing is saved and the new list comes back.
  *
  * With `keepDrafts` a row that is not answerable yet (no options, a key the
  * paper does not publish, a passage not in the bank) is saved as a draft, kept
@@ -698,50 +773,118 @@ async function importPassageSheet(csv: string) {
  * recognised by its header and imported as passages.
  */
 adminRouter.post("/questions/import", requireAdmin, async (request, response, next) => {
-  const parsed = z.object({ csv: z.string().min(1), keepDrafts: z.boolean().optional() }).safeParse(request.body);
+  const parsed = z
+    .object({ csv: z.string().min(1), keepDrafts: z.boolean().optional(), preview: z.boolean().optional(), seen: z.string().optional() })
+    .safeParse(request.body);
 
   if (!parsed.success) {
     return response.status(400).json({ message: "Paste some CSV rows first." });
   }
 
   try {
+    const { seen } = parsed.data;
     if (looksLikePassageSheet(parsed.data.csv)) {
-      return response.json(await importPassageSheet(parsed.data.csv));
+      return response.json(await importPassageSheet(parsed.data.csv, parsed.data.preview === true, seen));
     }
 
     const keepDrafts = parsed.data.keepDrafts === true;
-    const imported = importQuestionsFromCsv(parsed.data.csv, { pictureLinks, keepDrafts });
+    const imported = importQuestionsFromCsv(parsed.data.csv, { pictureLinks, keepDrafts, joinsBank: true });
 
     // The passages the rows carry the text of go in first, so the questions
     // that point at them can be linked; the rest are looked up in the bank.
-    const saved = await savePassagesByRef(imported.passages.map(({ externalRef, draft }) => ({ externalRef, draft })));
-    const known = new Map(saved.byRef);
-    const wanted = imported.rows.flatMap((row) => (row.passageRef !== null && !known.has(row.passageRef) ? [row.passageRef] : []));
-    for (const [ref, passage] of await passagesByRef(wanted)) known.set(ref, passage);
-
-    const plan =
-      imported.drafts.length > 0
-        ? planImport(imported, { bank: await listQuestions(), passages: known, keepDrafts })
-        : { items: [], duplicateRows: [] as number[], errors: [] };
-    const result = await saveImportedQuestions(
-      plan.items.map(({ draft, status, subtopic, externalRef }) => ({ draft, status, subtopic, externalRef }))
+    const inBank = await passagesByRef(
+      imported.rows.flatMap((row) => (row.passageRef !== null ? [row.passageRef, ...row.earlierPassageRefs] : []))
     );
+    // A text kept under an id that was made another way is still that text,
+    // and so is one with the title and paper of the row's.
+    const newIds = new Map<string, string>();
+    let texts: Passage[] | null = null;
+    for (const [index, { passageRef, earlierPassageRefs, passageByTitle, paper }] of imported.rows.entries()) {
+      if (passageRef === null || inBank.has(passageRef)) continue;
+      const { subjectId } = imported.drafts[index];
+      const passage =
+        earlierPassageRefs
+          .flatMap((ref) => inBank.get(ref) ?? [])
+          .find((item) => !newIds.has(item.id) && !anotherPapersPassage(item, subjectId, paper)) ??
+        (passageByTitle ? (texts ??= await listPassages()) : []).find(
+          (item) => !newIds.has(item.id) && isTitledPassage(item, passageRef, subjectId, paper)
+        );
+      if (!passage) continue;
+      inBank.set(passageRef, passage);
+      newIds.set(passage.id, passageRef);
+    }
+    const passagePlan = planPassages(imported.passages, inBank);
+    const bank = imported.drafts.length > 0 ? await listQuestionsForImport() : [];
+    const planWith = (saved: Awaited<ReturnType<typeof savePassagesByRef>> | null) => {
+      const known = new Map<string, { id: string; title: string; subjectId: string; source: string | null }>(inBank);
+      for (const { externalRef, draft, existing } of passagePlan.save) {
+        known.set(externalRef, saved?.byRef.get(externalRef) ?? { ...draft, id: existing?.id ?? `new:${externalRef}` });
+      }
+      return planImport(imported, {
+        bank,
+        passages: known,
+        foreignPassages: passagePlan.foreign,
+        sharedPassages: passagePlan.shared,
+        keepDrafts
+      });
+    };
+
+    let plan = planWith(null);
+    const inBankById = new Map(bank.map((question) => [question.id, question] as const));
+    const added =
+      passagePlan.save.filter((item) => item.existing === null).length + plan.items.filter((item) => item.existingId === null).length;
+    const withOldValues = plan.items.map((item) => {
+      const existing = item.existingId === null ? undefined : inBankById.get(item.existingId);
+      return [item, item.changed.map((field) => existing?.[field])];
+    });
+    const planned = fingerprint([passagePlan.save, plan.freed, withOldValues], added);
+    const listed = [...passagePlan.save, ...plan.items].some((item) => item.changes.length > 0);
+    const preview = parsed.data.preview === true || isStale(seen, planned, listed);
+
+    const saved = preview ? null : await savePassagesByRef(passagePlan.save);
+    if (saved) plan = planWith(saved);
+    const result = preview ? null : await saveImportedQuestions(plan.items, plan.freed);
+    if (!preview) {
+      for (const [id, ref] of newIds) await giveSheetId(id, ref);
+      await renumberPassages(plan.renumber);
+    }
+
     const errors = [...imported.errors, ...plan.errors].sort((a, b) => a.row - b.row);
+    const changedPassages = passagePlan.save.filter((item) => item.changes.length > 0);
+    const changedQuestions = plan.items.filter((item) => item.changes.length > 0);
+    const changes: ImportChange[] = [
+      ...changedPassages.map((item) => ({
+        row: item.row,
+        what: `Passage "${shortText(item.existing?.title ?? "")}"`,
+        fields: item.changes
+      })),
+      ...changedQuestions.map((item) => ({ row: item.row, what: shortText(item.draft.prompt), fields: item.changes }))
+    ].sort((a, b) => a.row - b.row);
 
     response.json({
-      importedCount: result.created.length,
-      updatedCount: result.updated.length,
+      preview,
+      planned,
+      importedCount: plan.items.filter((item) => item.existingId === null).length,
+      updatedCount: changedQuestions.length,
+      unchangedCount: plan.items.filter((item) => item.existingId !== null && item.changes.length === 0).length,
       // A sheet whose header is the problem has no row to skip: "skipped 1"
       // beside "there are no question rows" contradicted itself.
       skippedCount: imported.headerProblem ? 0 : errors.length,
       errors,
       duplicateRows: plan.duplicateRows,
+      exampleRows: imported.exampleRows,
       draftRows: plan.items.flatMap((item) => (item.reason === null ? [] : [{ row: item.row, reason: item.reason }])),
-      passagesCreated: saved.created,
-      passagesUpdated: saved.updated,
-      questions: [...result.created, ...result.updated]
+      notes: plan.notes,
+      changes,
+      passagesCreated: saved ? saved.created : passagePlan.save.filter((item) => item.existing === null).length,
+      passagesUpdated: changedPassages.length,
+      questions: result ? [...result.created, ...result.updated] : []
     });
   } catch (error) {
+    // Postgres's word for a key that is there already: another import put it in a moment ago.
+    if ((error as { code?: string }).code === "23505") {
+      return response.status(409).json({ message: "Another import has just saved questions of this paper. Press Import again to see what is left to change." });
+    }
     next(error);
   }
 });
@@ -764,7 +907,7 @@ adminRouter.post("/passages/import", requireAdmin, async (request, response, nex
         message: "That does not look like a Reading texts sheet. It needs an id column (ID текста or passage_id) and a text column, and no question column."
       });
     }
-    response.json(await importPassageSheet(parsed.data.csv));
+    response.json(await importPassageSheet(parsed.data.csv, false));
   } catch (error) {
     next(error);
   }
@@ -808,7 +951,15 @@ const reportStatusSchema = z.enum(["open", "resolved", "dismissed"]);
 /** Reports as the dashboard shows them, with the title of the student-made test each came from. */
 async function forDashboard(reports: StoredReport[]): Promise<QuestionReport[]> {
   const tests = await testsById([...new Set(reports.flatMap((report) => (report.studentTestId ? [report.studentTestId] : [])))]);
+  // A report can be checked without the text too, so a failed read only leaves it out.
+  const passages = await passagesOfQuestions(reports.flatMap((report) => (report.questionId ? [report.questionId] : []))).catch(
+    (error: unknown) => {
+      console.error("[reports] Could not read the questions' reading texts:", error);
+      return new Map<string, ExamPassage | "missing">();
+    }
+  );
   return reports.map((report) => {
+    const passage = report.questionId ? passages.get(report.questionId) : undefined;
     const test = report.studentTestId ? tests.get(report.studentTestId) : undefined;
     return {
       id: report.id,
@@ -823,6 +974,7 @@ async function forDashboard(reports: StoredReport[]): Promise<QuestionReport[]> 
       correctAnswer: report.correctAnswer,
       imageUrl: report.imageUrl,
       questionId: report.questionId,
+      passage: passage && passage !== "missing" ? { title: passage.title, body: passage.body } : null,
       studentTest: test ? { id: test.id, title: test.title, visibility: test.visibility } : null
     };
   });

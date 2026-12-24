@@ -8,14 +8,24 @@
  * or a refusal costs the student nothing. While one is being written it holds
  * a place, so two asked at once cannot both slip under the limit.
  *
- * Kept in memory like the other limits, so a restart forgets it. A student's
- * day starts with their first explanation and lasts 24 hours.
+ * Kept in memory like the other limits, so a restart forgets it. A day is a
+ * calendar day in Baku, because the page says "Try again tomorrow": counted as
+ * 24 hours from the first explanation, one had at 20:00 was still refused the
+ * next afternoon. Follow-ups on a question explained the day before stay free,
+ * and the day does not change under an explanation being written.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Azerbaijan is four hours ahead of UTC all year round. */
+const BAKU_OFFSET_MS = 4 * 60 * 60 * 1000;
+
+/** The calendar day in Baku, as a number that goes up by one at midnight there. */
+const bakuDay = (time: number) => Math.floor((time + BAKU_OFFSET_MS) / DAY_MS);
 
 interface StudentDay {
-  since: number;
+  date: number;
+  /** Questions explained the day before, whose follow-ups are still free. */
+  before: Set<string>;
   /** Questions explained in this day. */
   done: Set<string>;
   /** Questions whose first explanation is being written now. */
@@ -42,12 +52,14 @@ export function createExplainAllowance({ perDay, now = Date.now }: { perDay: num
     if (time - lastSweep > 60 * 60 * 1000) {
       lastSweep = time;
       for (const [key, day] of days) {
-        if (time - day.since >= DAY_MS && day.pending.size === 0) days.delete(key);
+        if (bakuDay(time) - day.date > 1 && day.pending.size === 0) days.delete(key);
       }
     }
     let day = days.get(student);
-    if (!day || (time - day.since >= DAY_MS && day.pending.size === 0)) {
-      day = { since: time, done: new Set(), pending: new Set() };
+    const date = bakuDay(time);
+    if (!day || (day.date !== date && day.pending.size === 0)) {
+      const before = day && date - day.date === 1 ? day.done : new Set<string>();
+      day = { date, before, done: new Set(), pending: new Set() };
       days.set(student, day);
     }
     return day;
@@ -56,7 +68,7 @@ export function createExplainAllowance({ perDay, now = Date.now }: { perDay: num
   return {
     claim(student, question) {
       const day = dayOf(student);
-      if (day.done.has(question) || day.pending.has(question)) return true;
+      if (day.done.has(question) || day.before.has(question) || day.pending.has(question)) return true;
       if (day.done.size + day.pending.size >= perDay) return false;
       day.pending.add(question);
       return true;

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { ExamPassage, Passage, PassageDraft } from "@grade9/shared";
 import { isUuid } from "../lib/ids";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
-import { forgetPassage, readAllPages } from "./questionRepository";
+import type { PlannedPassage } from "../services/importPlan";
+import { forgetPassage, getQuestion, readAllPages } from "./questionRepository";
 
 /**
  * Reading passages (migration 0017): a text kept once, which any number of
@@ -119,26 +120,81 @@ export async function examPassages(ids: readonly string[]): Promise<Map<string, 
   return found;
 }
 
-export async function createPassage(draft: PassageDraft): Promise<Passage> {
+/**
+ * The reading text of each of these bank questions, by question id. A
+ * question with no text, or gone from the bank, is left out, and one whose
+ * text could not be found is "missing", so a caller that cannot do without it
+ * can tell the two apart.
+ */
+export async function passagesOfQuestions(questionIds: readonly string[]): Promise<Map<string, ExamPassage | "missing">> {
+  const wanted = [...new Set(questionIds)].filter((id) => supabaseAdmin === null || isUuid(id));
+  const passageIds = new Map<string, string>();
+
   if (!supabaseAdmin) {
+    for (const id of wanted) {
+      const passageId = (await getQuestion(id))?.passageId;
+      if (passageId) passageIds.set(id, passageId);
+    }
+  } else {
+    // A hundred ids at a time, so the list never makes the address too long.
+    for (let start = 0; start < wanted.length; start += 100) {
+      const { data, error } = await supabaseAdmin
+        .from("questions")
+        .select("id, passage_id")
+        .in("id", wanted.slice(start, start + 100))
+        .not("passage_id", "is", null);
+      if (error) {
+        // A database without 0017 has no such column, and so no texts.
+        if (error.code === "42703" || error.code === "PGRST204") return new Map();
+        throw new Error(`Failed to load the questions' texts: ${error.message}`);
+      }
+      for (const row of data ?? []) passageIds.set(row.id as string, row.passage_id as string);
+    }
+  }
+
+  const passages = await examPassages([...passageIds.values()]);
+  return new Map([...passageIds].map(([id, passageId]) => [id, passages.get(passageId) ?? "missing"]));
+}
+
+/** Adds a passage. With an id made by the form, pressing Add again updates it (see createQuestionOnce). */
+export async function createPassage(draft: PassageDraft, id?: string): Promise<Passage> {
+  if (!supabaseAdmin) {
+    const again = id ? await updatePassage(id, draft) : null;
+    if (again && again !== "changed") return again;
     const now = new Date().toISOString();
-    const passage: Passage = { ...draft, id: randomUUID(), createdAt: now, updatedAt: now };
+    const passage: Passage = { ...draft, id: id ?? randomUUID(), createdAt: now, updatedAt: now };
     memoryPassages.set(passage.id, passage);
     return passage;
   }
 
-  const { data, error } = await supabaseAdmin.from("passages").insert(toRow(draft)).select("*").single();
+  const row = id ? { ...toRow(draft), id } : toRow(draft);
+  const { data, error } = await supabaseAdmin.from("passages").insert(row).select("*").single();
   if (error) {
+    const again = id && error.code === "23505" ? await updatePassage(id, draft) : null;
+    if (again && again !== "changed") return again;
     if (isMissingTable(error)) throw new Error(MISSING_MIGRATION);
     throw new Error(`Failed to save passage: ${error.message}`);
   }
   return toPassage(data as PassageRow);
 }
 
-export async function updatePassage(id: string, draft: PassageDraft): Promise<Passage | null> {
+/** Whether a passage already reads as this save would leave it (see alreadySaved in questionRepository). */
+function alreadySaved(passage: Passage, draft: PassageDraft): boolean {
+  return (Object.keys(draft) as Array<keyof PassageDraft>).every((key) => passage[key] === draft[key]);
+}
+
+/** Saves an edit, or answers "changed" when somebody has saved the passage since `openedAt` (see updateQuestion). */
+export async function updatePassage(
+  id: string,
+  draft: PassageDraft,
+  openedAt?: string
+): Promise<Passage | null | "changed"> {
   if (!supabaseAdmin) {
     const existing = memoryPassages.get(id);
     if (!existing) return null;
+    if (openedAt !== undefined && openedAt !== existing.updatedAt) {
+      return alreadySaved(existing, draft) ? existing : "changed";
+    }
     const updated: Passage = { ...existing, ...draft, updatedAt: new Date().toISOString() };
     memoryPassages.set(id, updated);
     return updated;
@@ -146,12 +202,20 @@ export async function updatePassage(id: string, draft: PassageDraft): Promise<Pa
 
   if (!isUuid(id)) return null;
 
-  const { data, error } = await supabaseAdmin.from("passages").update(toRow(draft)).eq("id", id).select("*").maybeSingle();
+  const update = supabaseAdmin.from("passages").update(toRow(draft)).eq("id", id);
+  const { data, error } = await (openedAt === undefined ? update : update.eq("updated_at", openedAt))
+    .select("*")
+    .maybeSingle();
   if (error) {
     if (isMissingTable(error)) throw new Error(MISSING_MIGRATION);
     throw new Error(`Failed to update passage: ${error.message}`);
   }
-  return data ? toPassage(data as PassageRow) : null;
+  if (data) return toPassage(data as PassageRow);
+  if (openedAt === undefined) return null;
+
+  const now = await getPassage(id);
+  if (!now) return null;
+  return alreadySaved(now, draft) ? now : "changed";
 }
 
 /** Deletes a passage. Its questions stay in the bank, with no passage (the foreign key sets it null). */
@@ -176,60 +240,61 @@ const MISSING_MIGRATION =
   "Passages need the database update in supabase/migrations/0017_passages_and_multiple_answers.sql. Run it in the Supabase SQL editor, then try again.";
 
 /**
- * Saves passages from a spreadsheet by their id in the sheet ("05-P1"): one
- * already in the bank under that ref is updated, the rest are added. Returns
- * every one of them by ref, for the import to link its questions to.
+ * Saves passages from a spreadsheet as planPassages worked them out: one
+ * already in the bank is updated when something about it changes, the rest are
+ * added under their id in the sheet ("05-P1"). Returns every one of them by
+ * that id, for the import to link its questions to.
  */
 export async function savePassagesByRef(
-  items: Array<{ externalRef: string; draft: PassageDraft }>
+  items: ReadonlyArray<Pick<PlannedPassage, "externalRef" | "draft" | "existing" | "changes">>
 ): Promise<{ byRef: Map<string, Passage>; created: number; updated: number }> {
   const byRef = new Map<string, Passage>();
   let created = 0;
   let updated = 0;
 
-  if (!supabaseAdmin) {
-    for (const { externalRef, draft } of items) {
-      const id = memoryRefs.get(externalRef);
-      const saved = id ? await updatePassage(id, draft) : null;
-      if (saved) {
-        updated += 1;
-        byRef.set(externalRef, saved);
-      } else {
-        const passage = await createPassage(draft);
-        memoryRefs.set(externalRef, passage.id);
-        created += 1;
-        byRef.set(externalRef, passage);
-      }
+  for (const { externalRef, draft, existing, changes } of items) {
+    if (existing && changes.length === 0) {
+      byRef.set(externalRef, existing);
+      continue;
     }
-    return { byRef, created, updated };
-  }
-
-  const existing = await passagesByRef(items.map((item) => item.externalRef));
-
-  for (const { externalRef, draft } of items) {
-    const found = existing.get(externalRef);
-    if (found) {
-      const saved = await updatePassage(found.id, draft);
-      if (saved) {
-        updated += 1;
-        byRef.set(externalRef, saved);
-        continue;
-      }
+    const saved = existing ? await updatePassage(existing.id, draft) : null;
+    if (saved && saved !== "changed") {
+      updated += 1;
+      byRef.set(externalRef, saved);
+      continue;
     }
-    const { data, error } = await supabaseAdmin
-      .from("passages")
-      .insert({ ...toRow(draft), external_ref: externalRef })
-      .select("*")
-      .single();
-    if (error) {
-      if (isMissingTable(error)) throw new Error(MISSING_MIGRATION);
-      throw new Error(`Failed to save passage: ${error.message}`);
+
+    if (!supabaseAdmin) {
+      const passage = await createPassage(draft);
+      memoryRefs.set(externalRef, passage.id);
+      byRef.set(externalRef, passage);
+    } else {
+      const { data, error } = await supabaseAdmin
+        .from("passages")
+        .insert({ ...toRow(draft), external_ref: externalRef })
+        .select("*")
+        .single();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(MISSING_MIGRATION);
+        throw Object.assign(new Error(`Failed to save passage: ${error.message}`), { code: error.code });
+      }
+      byRef.set(externalRef, toPassage(data as PassageRow));
     }
     created += 1;
-    byRef.set(externalRef, toPassage(data as PassageRow));
   }
 
   return { byRef, created, updated };
+}
+
+/** Gives a passage another id of the sheet's, when the one it has was made another way (see earlierPassageRefs). */
+export async function giveSheetId(id: string, ref: string): Promise<void> {
+  if (!supabaseAdmin) {
+    for (const [old, passageId] of memoryRefs) if (passageId === id) memoryRefs.delete(old);
+    memoryRefs.set(ref, id);
+    return;
+  }
+  const { error } = await supabaseAdmin.from("passages").update({ external_ref: ref }).eq("id", id);
+  if (error) throw new Error(`Failed to update passage: ${error.message}`);
 }
 
 /** The passages already in the bank under these sheet ids, by ref. */

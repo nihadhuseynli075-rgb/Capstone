@@ -1,5 +1,5 @@
 import type { User } from "@supabase/supabase-js";
-import { createRateLimiter } from "./rateLimiter";
+import { createRateLimiter, type RateLimiter } from "./rateLimiter";
 
 /**
  * Looking a student up to ask them to be friends: how often it may be done,
@@ -32,6 +32,19 @@ export const LOOKUPS_PER_ACCOUNT = 30;
  * (see env.ts).
  */
 export const LOOKUPS_PER_ADDRESS = 300;
+
+/**
+ * Usernames one account may try in an hour, for itself: the profile form's
+ * check while a name is typed, and saving one. The answer is only whether the
+ * name is taken, with nothing about whose it is, so there is more room than for
+ * a lookup, but a script could still list which usernames exist. The form asks
+ * once typing pauses, so nobody choosing a name comes near it.
+ */
+export const USERNAME_CHECKS_PER_ACCOUNT = 200;
+
+export function createUsernameCheckLimiter({ now }: { now?: () => number } = {}): RateLimiter {
+  return createRateLimiter({ maxRequests: USERNAME_CHECKS_PER_ACCOUNT, windowMs: HOUR, now });
+}
 
 export interface LookupLimiter {
   /**

@@ -2,14 +2,14 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { birthYearProblem, latestAccountBirthYear, parseBirthYear } from "@grade9/shared";
 import { replaceRoute, useRouteParam } from "../../app/router";
 import { fill, useLanguage } from "../../lib/i18n";
-import { emailProblemText, errorText, nameProblemText, passwordProblemText } from "../profile/profileText";
+import { emailProblemText, errorText, nameProblemText, passwordProblemText, type Message } from "../profile/profileText";
 import { TooYoungNotice } from "./AgeCheck";
 import { useAuth } from "./AuthContext";
 import { AuthDivider, AuthLayout, Field, NewTabLink, PasswordField, focusFirstError } from "./AuthLayout";
 import { GoogleButton } from "./GoogleButton";
 import { strengthText } from "./authText";
 import { emailProblem, nameProblem, passwordProblem, passwordStrength } from "./authValidation";
-import { safeReturnPath, signInRoute } from "./returnPath";
+import { rememberTypedEmail, safeReturnPath, signInRoute } from "./returnPath";
 
 /** A sentence from the dictionary with links put in its {placeholders}, wherever each language has them. */
 function fillLinks(template: string, links: Record<string, ReactNode>): ReactNode[] {
@@ -31,12 +31,12 @@ export function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{
-    fullName?: string;
-    birthYear?: string;
-    email?: string;
-    password?: string;
+    fullName?: Message;
+    birthYear?: Message;
+    email?: Message;
+    password?: Message;
   }>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<Message | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmationSent, setConfirmationSent] = useState(false);
   // A year too late for an account (MIN_ACCOUNT_AGE in packages/shared).
@@ -74,11 +74,11 @@ export function RegisterPage() {
     const emailIssue = emailProblem(email);
     const passwordIssue = passwordProblem(password);
 
-    const errors = {
-      fullName: nameIssue ? nameProblemText(nameIssue, t) : undefined,
-      birthYear: yearIssue ? t("auth.errBirthYear") : undefined,
-      email: emailIssue ? emailProblemText(emailIssue, t) : undefined,
-      password: passwordIssue ? passwordProblemText(passwordIssue, t) : undefined
+    const errors: typeof fieldErrors = {
+      fullName: nameIssue ? { text: (t) => nameProblemText(nameIssue, t) } : undefined,
+      birthYear: yearIssue ? { text: (t) => t("auth.errBirthYear") } : undefined,
+      email: emailIssue ? { text: (t) => emailProblemText(emailIssue, t) } : undefined,
+      password: passwordIssue ? { text: (t) => passwordProblemText(passwordIssue, t) } : undefined
     };
 
     setFieldErrors(errors);
@@ -112,7 +112,7 @@ export function RegisterPage() {
 
       replaceRoute(returnTo);
     } catch (cause) {
-      setFormError(errorText(cause, t));
+      setFormError({ text: (t) => errorText(cause, t) });
       setSubmitting(false);
     }
   }
@@ -126,21 +126,33 @@ export function RegisterPage() {
 
   // Confirmation is on for this project, so signing up ends here rather than on
   // the main page. Saying nothing would look like the sign-up simply failed.
+  // Supabase answers the same for an address that already has an account, and
+  // sends it nothing, so that nobody can test which addresses have one. The
+  // page cannot tell either: it says what is true of both, with the way on for
+  // somebody who has an account.
   if (confirmationSent) {
     return (
       <AuthLayout
         title={t("auth.checkEmailTitle")}
         subtitle={fill(t("auth.checkEmailBody"), { email: email.trim() })}
-        footer={
-          <>
-            <span>{t("auth.alreadyConfirmed")}</span>{" "}
-            <a href={`#${signInRoute("login", returnTo)}`}>{t("nav.signIn")}</a>
-          </>
-        }
+        footer={null}
       >
         <p className="success-banner" role="status">
           {t("auth.checkEmailNote")}
         </p>
+        <p className="panel-hint">{t("auth.checkEmailHaveAccount")}</p>
+        <div className="settings-actions">
+          <a className="primary-button" href={`#${signInRoute("login", returnTo)}`}>
+            {t("nav.signIn")}
+          </a>
+          <a
+            className="ghost-button"
+            href={`#${signInRoute("reset-password", returnTo)}`}
+            onClick={() => rememberTypedEmail(email)}
+          >
+            {t("auth.setNewPassword")}
+          </a>
+        </div>
       </AuthLayout>
     );
   }
@@ -164,7 +176,7 @@ export function RegisterPage() {
 
       {formError && (
         <p className="error-banner" role="alert">
-          {formError}
+          {formError.text(t)}
         </p>
       )}
 
@@ -180,7 +192,7 @@ export function RegisterPage() {
           autoComplete="name"
           placeholder={t("auth.namePlaceholder")}
           value={fullName}
-          error={fieldErrors.fullName}
+          error={fieldErrors.fullName?.text(t)}
           disabled={submitting || !configured}
           onChange={(event) => setFullName(event.target.value)}
         />
@@ -194,7 +206,7 @@ export function RegisterPage() {
           maxLength={4}
           hint={fill(t("auth.birthYearHint"), { year: latestAccountBirthYear() })}
           value={birthYear}
-          error={fieldErrors.birthYear}
+          error={fieldErrors.birthYear?.text(t)}
           disabled={submitting || !configured}
           onChange={(event) => setBirthYear(event.target.value)}
         />
@@ -207,7 +219,7 @@ export function RegisterPage() {
           inputMode="email"
           placeholder="you@example.com"
           value={email}
-          error={fieldErrors.email}
+          error={fieldErrors.email?.text(t)}
           disabled={submitting || !configured}
           onChange={(event) => setEmail(event.target.value)}
         />
@@ -219,7 +231,7 @@ export function RegisterPage() {
           placeholder={t("auth.newPasswordPlaceholder")}
           hint={t("profile.passwordHint")}
           value={password}
-          error={fieldErrors.password}
+          error={fieldErrors.password?.text(t)}
           disabled={submitting || !configured}
           onChange={(event) => setPassword(event.target.value)}
         />

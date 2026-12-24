@@ -8,12 +8,17 @@ export function fetchPassages(): Promise<{ passages: Passage[]; questionCounts: 
   return apiRequest("/api/admin/passages", { token: getAdminToken() ?? undefined });
 }
 
-export function createPassage(draft: PassageDraft): Promise<{ passage: Passage }> {
-  return apiRequest("/api/admin/passages", { method: "POST", body: draft, token: getAdminToken() ?? undefined });
+export function createPassage(draft: PassageDraft, id?: string): Promise<{ passage: Passage }> {
+  return apiRequest("/api/admin/passages", { method: "POST", body: { ...draft, id }, token: getAdminToken() ?? undefined });
 }
 
-export function updatePassage(id: string, draft: PassageDraft): Promise<{ passage: Passage }> {
-  return apiRequest(`/api/admin/passages/${id}`, { method: "PUT", body: draft, token: getAdminToken() ?? undefined });
+/** `updatedAt` is the version the edit began from, as in updateQuestion. */
+export function updatePassage(id: string, draft: PassageDraft, updatedAt: string): Promise<{ passage: Passage }> {
+  return apiRequest(`/api/admin/passages/${id}`, {
+    method: "PUT",
+    body: { ...draft, updatedAt },
+    token: getAdminToken() ?? undefined
+  });
 }
 
 export function deletePassage(id: string): Promise<{ ok: boolean }> {

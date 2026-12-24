@@ -159,3 +159,11 @@ describe("a fraction or a root", () => {
     assert.ok(performance.now() - started < 5000, "every root doubled the reading, and 25 of them hung the page");
   });
 });
+
+// M12: the words around a formula lost the subject, and 24/7 became 24 over 7.
+test("an AI answer in a language subject keeps 24/7 as typed beside a formula", () => {
+  const html = (subjectId: string) => renderToStaticMarkup(createElement(AskAiReply, { text: "Open 24/7, since $x = 2$.", subjectId }));
+  assert.match(seen(html("english")), /24\/7/);
+  assert.doesNotMatch(html("english"), /mfrac/);
+  assert.match(html("math"), /mfrac/);
+});

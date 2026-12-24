@@ -208,6 +208,20 @@ export async function liveAccount(request: Request): Promise<SignedInAccount | n
 }
 
 /**
+ * Whether a refused request's token is a genuine one whose account has been
+ * deleted, as the auth server says: it checks the signature first, and only
+ * then finds nobody behind it. Asked for the wording of a refusal alone, so a
+ * server that cannot answer is simply "not known".
+ */
+export async function isTokenOfDeletedAccount(request: Request): Promise<boolean> {
+  const token = bearerToken(request);
+  if (!supabaseAdmin || !token || !isReadableToken(token)) return false;
+
+  const { error } = await supabaseAdmin.auth.getUser(token);
+  return error?.code === "user_not_found";
+}
+
+/**
  * Keys already shown to be nobody's account, so the auth server is asked
  * about each at most once per process. A random guest key never turns into an
  * account id later, so a verdict here cannot go stale. Capped so a stream of

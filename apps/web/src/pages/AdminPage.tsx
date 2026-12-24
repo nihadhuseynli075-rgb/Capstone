@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { setLeaveGuard } from "../app/router";
 import type { BankQuestion, Passage, QuestionDraft, QuestionStatus } from "@grade9/shared";
-import { markLimits } from "@grade9/shared";
+import { aiQuestionSource, markLimits } from "@grade9/shared";
 import { AdminAiQuestions } from "../components/AdminAiQuestions";
-import { AdminPassages } from "../components/AdminPassages";
-import { AdminQuestionList } from "../components/AdminQuestionList";
+import { AdminPassages, type PassagesHandle } from "../components/AdminPassages";
+import { AdminQuestionList, type QuestionListView } from "../components/AdminQuestionList";
 import { AdminReports } from "../components/AdminReports";
 import { ImportTemplate } from "../components/ImportTemplate";
 import { QuestionForm, type QuestionCarryOver, type QuestionFormHandle } from "../components/QuestionForm";
@@ -11,6 +12,8 @@ import { adminText } from "../components/adminText";
 import { fill } from "../features/friends/fill";
 import { ApiError } from "../services/apiClient";
 import { MarkingCheck } from "../features/admin/MarkingCheck";
+import { boxAfter, sendSheet, type PendingImport } from "../features/admin/importFlow";
+import { withSaved, writtenAsNow, type PassagesState } from "../features/admin/questionLists";
 import {
   adminLogin,
   adminLogout,
@@ -160,7 +163,7 @@ export function AdminPage() {
   const [tab, setTab] = useState<Tab>("add");
 
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
-  // Open reports, counted on the tab once the Reported questions tab has read them.
+  // Open reports, counted on the tab. The Reported questions tab reads them.
   const [openReports, setOpenReports] = useState<number | null>(null);
   // The whole bank, which the list's filters do not change.
   const [bank, setBank] = useState<{ total: number; written: number } | null>(null);
@@ -177,14 +180,14 @@ export function AdminPage() {
   const [subjectFilter, setSubjectFilter] = useState("");
   // The list narrowed to one passage's questions ("none" for those with none).
   const [passageFilter, setPassageFilter] = useState("");
+  const [listView, setListView] = useState<QuestionListView>({ status: "", type: "", grouped: true });
 
   // The reading passages, for the form's choice, the list's groups and the
   // Passages tab, with how many questions each has.
   const [passages, setPassages] = useState<Passage[]>([]);
   const [passageCounts, setPassageCounts] = useState<Record<string, number>>({});
-  // A passage the list asked to edit, opened on the Passages tab. Bumped to
-  // open the tab's form afresh each time.
-  const [passageToEdit, setPassageToEdit] = useState<{ passage: Passage; request: number } | null>(null);
+  const [passagesState, setPassagesState] = useState<PassagesState>("loading");
+  const passagesPanel = useRef<PassagesHandle>(null);
   // What is typed, and what has actually been asked for. Kept apart so the
   // bank is not queried once per keystroke.
   const [search, setSearch] = useState("");
@@ -215,12 +218,24 @@ export function AdminPage() {
   // so a second press of the button cannot start a second save.
   const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // A delete or an import refused because the session had ended. Kept apart
+  // from the error, which reading the list after the sign-in takes away.
+  const [notDone, setNotDone] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
 
   // The form is emptied by giving it a new key, which remounts it. After a
   // question is added the next one starts clean, with what a paper shares kept.
   const [formKey, setFormKey] = useState(0);
+  // One form per version of the question being edited, and a new one after each add.
+  const formId = editing ? `edit-${editing.id}-${editing.updatedAt}` : `new-${formKey}`;
+  // The id a new question is to have, one for each form: sent with every try,
+  // so Add pressed again after a lost answer does not add the question twice.
+  const newQuestion = useRef<{ form: string; id: string | undefined }>({ form: "", id: undefined });
+  if (newQuestion.current.form !== formId) newQuestion.current = { form: formId, id: crypto.randomUUID?.() };
+  // The form whose save found that somebody else had saved the question since.
+  const [changedForm, setChangedForm] = useState<string | null>(null);
+  const editingChanged = !editingDeleted && changedForm === formId;
 
   // Where the list was scrolled to when Edit was pressed, to go back to.
   const listScrollRef = useRef(0);
@@ -231,6 +246,12 @@ export function AdminPage() {
 
   const [csv, setCsv] = useState("");
   const [importResult, setImportResult] = useState<ImportResponse | null>(null);
+  // A sheet that would change questions already in the bank, waiting for the
+  // admin to look at the list and say yes. Kept with the text it was read from,
+  // so what is saved is what the list was about.
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
+  // The question whose form says "needs no picture", by id, so it lapses with the edit.
+  const [noPictureFor, setNoPictureFor] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   // Rows not answerable yet (no options, no published key, passage missing)
   // come in as drafts rather than being skipped: Nihad's sheets are filled in
@@ -250,6 +271,7 @@ export function AdminPage() {
     setTab(next);
     setNotice(null);
     setError(null);
+    setNotDone(false);
   }
 
   /**
@@ -259,6 +281,34 @@ export function AdminPage() {
   function mayDiscardForm(question: string): boolean {
     return !(questionForm.current?.hasChanges() ?? false) || window.confirm(question);
   }
+
+  // Leaving the page takes what is typed on any of its tabs with it, so it is
+  // asked about first, as a test being made is. What is there is looked up at
+  // the moment of leaving.
+  const hasUnsaved = useRef<() => boolean>(() => false);
+  hasUnsaved.current = () =>
+    (questionForm.current?.hasChanges() ?? false) ||
+    (passagesPanel.current?.hasChanges() ?? false) ||
+    csv.trim().length > 0;
+  const dashboardOpen = token !== null || sessionEnded;
+
+  useEffect(() => {
+    if (!dashboardOpen) return;
+    const stopGuard = setLeaveGuard(
+      (to) => to === "/admin" || !hasUnsaved.current() || window.confirm(adminText.leaveUnsaved)
+    );
+    // Closing or reloading the tab is asked about by the browser, in its own words.
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsaved.current()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      stopGuard();
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [dashboardOpen]);
 
   /** Left and Right step through the tabs (wrapping), Home and End jump to the ends. */
   function handleTabKey(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -296,6 +346,12 @@ export function AdminPage() {
     },
     [endSession]
   );
+
+  /** For a delete or an import, which is not made again after the sign-in: the page says that it was not done. */
+  function handlePressFailure(cause: unknown) {
+    if (cause instanceof ApiError && cause.status === 401) setNotDone(true);
+    handleFailure(cause);
+  }
 
   /** A picture refused for want of a session: the same as any other 401, with the picture kept by the form. */
   const handlePictureRefused = useCallback(() => {
@@ -340,16 +396,19 @@ export function AdminPage() {
 
   /*
    * The passages, read alongside the list. A database without migration 0017
-   * has none, which the API reports as an empty list; any other failure is
-   * left to the list's own reading to report.
+   * has none, which the API reports as an empty list. A failure is said where
+   * the passages are shown, unless they have been read before: then those stay.
    */
   const refreshPassages = useCallback(async () => {
+    setPassagesState((current) => (current === "ready" ? current : "loading"));
     try {
       const data = await fetchPassages();
       setPassages(data.passages);
       setPassageCounts(data.questionCounts);
+      setPassagesState("ready");
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) handleFailure(cause);
+      if (cause instanceof ApiError && cause.status === 401) return handleFailure(cause);
+      setPassagesState((current) => (current === "ready" ? current : "failed"));
     }
   }, [handleFailure]);
 
@@ -388,13 +447,13 @@ export function AdminPage() {
     if (notice) noticeRef.current?.scrollIntoView({ block: "nearest" });
   }, [notice]);
 
-  // The same for the message that the question being edited has been deleted,
-  // after each save that finds it so: one made with Save changes pressed again
+  // The same for the message that the question being edited has been deleted
+  // or changed, after each save that finds it so: one made with Save changes pressed again
   // otherwise changed nothing in view.
   const deletedEditRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (editingDeleted && !saving) deletedEditRef.current?.scrollIntoView({ block: "nearest" });
-  }, [editingDeleted, saving]);
+    if ((editingDeleted || editingChanged) && !saving) deletedEditRef.current?.scrollIntoView({ block: "nearest" });
+  }, [editingDeleted, editingChanged, saving]);
 
   // The toast on the list tab has done its job after a few seconds.
   useEffect(() => {
@@ -421,7 +480,7 @@ export function AdminPage() {
     message?.focus();
     // The list too: the deleted row, and its button, go only once the list
     // has been read again after the message is already up.
-  }, [notice, error, importResult, questions]);
+  }, [notice, error, importResult, pendingImport, questions]);
 
   /*
    * Editing a question from the list, and coming back to it.
@@ -434,20 +493,43 @@ export function AdminPage() {
    *
    * The question already open in the form is gone back to as it was left.
    * Any other one takes the form's place, so changes still in it, to another
-   * question or to a new one, are asked about first.
+   * question or to a new one, are asked about first. So is taking the newest
+   * version of the same one, when it has been changed since (by a sheet, say).
    */
   function startEditing(question: BankQuestion) {
     if (editing?.id !== question.id) {
       if (!mayDiscardForm(editing ? adminText.discardEditForAnother : adminText.discardNewForEdit)) return;
       setEditing(question);
+    } else if (question.updatedAt > editing.updatedAt && mayDiscardForm(adminText.discardForNewest)) {
+      setEditing(question);
     }
     listScrollRef.current = window.scrollY;
-    listTabRef.current = tab === "ai" ? "ai" : "list";
+    listTabRef.current = tab === "ai" || tab === "reports" ? tab : "list";
     // What the list last said does not apply to the form.
     setNotice(null);
     setError(null);
+    setNotDone(false);
     setTab("add");
     window.requestAnimationFrame(() => formPanelRef.current?.scrollIntoView({ block: "start" }));
+  }
+
+  /** A question as it is now, whatever the list is filtered to. */
+  async function findQuestion(id: string): Promise<BankQuestion | undefined> {
+    const { questions: all } = await fetchQuestions({});
+    return all.find((question) => question.id === id);
+  }
+
+  /** The way out offered when the question being edited was saved by somebody else since it was opened. */
+  async function openNewest() {
+    if (!editing) return;
+    try {
+      const newest = await findQuestion(editing.id);
+      if (!newest) return setDeletedWhileEditing(editing.id);
+      setAiWritten((current) => withSaved(current, newest));
+      setEditing((current) => (current?.id === newest.id ? newest : current));
+    } catch (cause) {
+      handleFailure(cause);
+    }
   }
 
   /** Cancel on the edit form: back to the list, once any changes made have been let go. */
@@ -502,6 +584,7 @@ export function AdminPage() {
     setSaving(true);
     setError(null);
     setNotice(null);
+    setChangedForm(null);
 
     // An edit whose question has been deleted is added as a new question once
     // the admin has chosen that (see saveAsNew).
@@ -509,11 +592,18 @@ export function AdminPage() {
 
     try {
       if (editing && !asNew) {
-        await updateQuestion(editing.id, draft);
+        const { question: saved } = await updateQuestion(editing.id, draft, {
+          updatedAt: editing.updatedAt,
+          noPicture: noPictureFor === editing.id
+        });
+        // The list of what the AI wrote is told outright: the question may be
+        // filtered out of the one read again below.
+        setAiWritten((current) => withSaved(current, saved));
+        setNoPictureFor(null);
         setNotice("Question updated.");
         backToList();
       } else {
-        await createQuestion(draft);
+        await createQuestion(draft, newQuestion.current.id);
         setNotice("Question added to the bank. Subject, topic, difficulty, year and source are kept for the next one.");
         // The form kept the whole question, so a second press saved it again
         // and the next one began with this one's options and explanation.
@@ -537,6 +627,14 @@ export function AdminPage() {
       // instead, and the list is read again without the deleted one.
       if (editing && !asNew && cause instanceof ApiError && cause.status === 404) {
         setDeletedWhileEditing(editing.id);
+        await latestRefresh.current();
+        return;
+      }
+
+      // Saved by somebody else since it was opened. Nothing was written, and
+      // what is typed stays until the newest version is asked for.
+      if (editing && cause instanceof ApiError && cause.code === "changed-elsewhere") {
+        setChangedForm(formId);
         await latestRefresh.current();
         return;
       }
@@ -570,10 +668,16 @@ export function AdminPage() {
     const warning = losesEdit ? ` ${adminText.deleteLosesEdit}` : "";
     if (!window.confirm(`Delete this question?${warning}\n\n${question.prompt.slice(0, 120)}`)) return;
 
+    const forget = () => {
+      if (editing?.id === question.id) setEditing(null);
+      setAiWritten((current) => current.filter((written) => written.id !== question.id));
+    };
+
+    setNotDone(false);
     try {
       await deleteQuestion(question.id);
       setNotice("Question deleted.");
-      if (editing?.id === question.id) setEditing(null);
+      forget();
       await latestRefresh.current();
     } catch (cause) {
       // Already deleted somewhere else, another tab or another admin: it is
@@ -581,33 +685,42 @@ export function AdminPage() {
       // found." and leaving the row in the list until a reload helped nobody.
       if (cause instanceof ApiError && cause.status === 404) {
         setNotice("That question had already been deleted. The list has been refreshed.");
-        if (editing?.id === question.id) setEditing(null);
+        forget();
         await latestRefresh.current();
         return;
       }
 
-      handleFailure(cause);
+      handlePressFailure(cause);
     }
   }
 
-  async function handleImport() {
+  async function handleImport(confirmed: PendingImport | null = null) {
     setImporting(true);
     setError(null);
+    setNotDone(false);
     setImportResult(null);
+    setPendingImport(null);
     // "Loaded the file, check it, then press Import" has been done once Import
     // is pressed; left up, it sat over the result and then over an empty box.
     setSheetNote(null);
 
     try {
-      const result = await importQuestions(csv, { keepDrafts });
+      const sent = await sendSheet(importQuestions, { csv, keepDrafts }, confirmed);
+      if ("pending" in sent) {
+        if (confirmed) setSheetNote({ kind: "error", text: adminText.importChangedSince });
+        setPendingImport(sent.pending);
+        return;
+      }
+      const { result } = sent;
       setImportResult(result);
       // Emptied only when nothing is left to fix. After a partial import the
       // paste stays, so the rows named below can be corrected in place and the
       // whole sheet imported again: rows already in the bank are left out.
-      if (result.importedCount > 0 && result.errors.length === 0) setCsv("");
+      // A sheet put in while this one was importing is another one, and stays.
+      if (result.importedCount > 0 && result.errors.length === 0) setCsv((now) => boxAfter(now, sent.csv));
       await latestRefresh.current();
     } catch (cause) {
-      handleFailure(cause);
+      handlePressFailure(cause);
     } finally {
       setImporting(false);
     }
@@ -624,6 +737,7 @@ export function AdminPage() {
 
     const fileCount = files?.length ?? 0;
     setImportResult(null);
+    setPendingImport(null);
 
     // Judged by name: a CSV saved on Windows often has no type at all.
     if (!/\.(csv|tsv)$/i.test(file.name)) {
@@ -671,17 +785,10 @@ export function AdminPage() {
     }
   }
 
-  // Each written question as it is now, once the list has been read again: a
-  // draft that has since been saved says so, and a deleted one goes. While the
-  // list is filtered, one not in it may only be filtered out.
-  const writtenNow = aiWritten.flatMap((question) => {
-    const current = questions.find((candidate) => candidate.id === question.id);
-    if (current) return [current];
-    return subjectFilter || searchQuery ? [question] : [];
-  });
-
   const bankTotal = bank?.total ?? questions.length;
   const filtered = subjectFilter.length > 0 || searchQuery.length > 0;
+  const writtenNow = writtenAsNow(aiWritten, questions, filtered);
+  const shownError = error ?? (notDone ? adminText.notDone : null);
 
   return (
     <>
@@ -713,8 +820,9 @@ export function AdminPage() {
             type="button"
             className="ghost-button"
             onClick={async () => {
-              // Signing out empties the dashboard, the question form with it.
+              // Signing out empties the dashboard, both of its forms with it.
               if (!mayDiscardForm(adminText.discardOnSignOut)) return;
+              if (passagesPanel.current?.hasChanges() && !window.confirm(adminText.discardPassageOnSignOut)) return;
               try {
                 await adminLogout();
               } catch {
@@ -793,9 +901,9 @@ export function AdminPage() {
             {notice}
           </p>
         )}
-        {tab !== "add" && error && (
+        {tab !== "add" && shownError && (
           <p className="error-banner" role="alert" ref={listErrorRef} tabIndex={-1}>
-            {error}
+            {shownError}
           </p>
         )}
 
@@ -816,15 +924,29 @@ export function AdminPage() {
           {editing && !editingDeleted && editing.status !== "ready" && (
             <p className={`question-status question-status-${editing.status}`}>{statusLabel[editing.status]}</p>
           )}
+          {editing && !editingDeleted && editing.status === "image-pending" && (
+            <label className="toolbar-toggle">
+              <input
+                type="checkbox"
+                checked={noPictureFor === editing.id}
+                onChange={(event) => setNoPictureFor(event.target.checked ? editing.id : null)}
+              />
+              {adminText.needsNoPicture}
+            </label>
+          )}
+          {editing?.status === "draft" && editing.source === aiQuestionSource.unconfirmed && (
+            <p className="warning-banner">{adminText.aiUnconfirmed}</p>
+          )}
           <QuestionForm
-            // One form per question being edited, and a new one after each add.
-            key={editing ? `edit-${editing.id}` : `new-${formKey}`}
+            key={formId}
             ref={questionForm}
             onSessionEnded={handlePictureRefused}
             // As the API takes them: only with no storage connected.
             inlinePictures={storageMode === "memory"}
             initial={editing}
             passages={passages}
+            passagesState={passagesState}
+            onRetryPassages={() => void refreshPassages()}
             carryOver={carryOver}
             onSubmit={handleSave}
             onCancel={editing ? cancelEditing : undefined}
@@ -845,6 +967,14 @@ export function AdminPage() {
               </button>
             </p>
           )}
+          {editingChanged && (
+            <p className="error-banner" role="alert" ref={deletedEditRef}>
+              {adminText.editChanged}{" "}
+              <button type="button" className="link-button" onClick={() => void openNewest()}>
+                {adminText.openNewest}
+              </button>
+            </p>
+          )}
           {tab === "add" && notice && (
             <p className="success-banner" role="status" ref={noticeRef}>
               {notice}
@@ -857,6 +987,10 @@ export function AdminPage() {
             <AdminQuestionList
               questions={questions}
               passages={passages}
+              passagesState={passagesState}
+              onRetryPassages={() => void refreshPassages()}
+              view={listView}
+              onView={setListView}
               editingId={editing?.id ?? null}
               subjectFilter={subjectFilter}
               onSubjectFilter={(subjectId) => {
@@ -871,8 +1005,7 @@ export function AdminPage() {
               onEdit={startEditing}
               onDelete={(question) => void handleDelete(question)}
               onEditPassage={(passage) => {
-                setPassageToEdit((current) => ({ passage, request: (current?.request ?? 0) + 1 }));
-                switchTab("passages");
+                if (passagesPanel.current?.open(passage)) switchTab("passages");
               }}
               emptyText={
                 filtered
@@ -883,23 +1016,35 @@ export function AdminPage() {
           </section>
         )}
 
-        {tab === "passages" && (
-          <section className="panel" role="tabpanel" id="admin-panel-passages" aria-labelledby="admin-tab-passages">
-            <AdminPassages
-              key={passageToEdit?.request ?? 0}
-              initialEditing={passageToEdit?.passage ?? null}
-              passages={passages}
-              questionCounts={passageCounts}
-              onChanged={() => latestRefresh.current()}
-              onSessionEnded={endSession}
-              onShowQuestions={(passage) => {
-                setSubjectFilter(passage.subjectId);
-                setPassageFilter(passage.id);
-                switchTab("list");
-              }}
-            />
-          </section>
-        )}
+        {/* Kept mounted like the form, so a text half typed is still there. */}
+        <section
+          className="panel"
+          role="tabpanel"
+          id="admin-panel-passages"
+          aria-labelledby="admin-tab-passages"
+          style={tab === "passages" ? undefined : { display: "none" }}
+        >
+          <AdminPassages
+            ref={passagesPanel}
+            active={tab === "passages"}
+            passages={passages}
+            passagesState={passagesState}
+            onRetryPassages={() => void refreshPassages()}
+            questionCounts={passageCounts}
+            onChanged={() => latestRefresh.current()}
+            onSessionEnded={endSession}
+            onShowQuestions={(passage) => {
+              // All of its questions, so nothing else narrows the list. Both
+              // halves of the search, or the old one empties it for a moment.
+              setSearch("");
+              setSearchQuery("");
+              setListView((current) => ({ ...current, status: "", type: "" }));
+              setSubjectFilter(passage.subjectId);
+              setPassageFilter(passage.id);
+              switchTab("list");
+            }}
+          />
+        </section>
 
         {/* Kept mounted like the form, so a request under way is still there. */}
         <section
@@ -921,20 +1066,29 @@ export function AdminPage() {
           />
         </section>
 
-        {tab === "reports" && (
-          <section className="panel" role="tabpanel" id="admin-panel-reports" aria-labelledby="admin-tab-reports">
-            <AdminReports
-              onSessionEnded={endSession}
-              onOpenCount={setOpenReports}
-              onEditQuestion={(questionId) => {
-                const question = questions.find((candidate) => candidate.id === questionId);
-                if (!question) return false;
-                startEditing(question);
-                return true;
-              }}
-            />
-          </section>
-        )}
+        {/* Mounted from the start, so its tab says how many are open before it is opened. */}
+        <section
+          className="panel"
+          role="tabpanel"
+          id="admin-panel-reports"
+          aria-labelledby="admin-tab-reports"
+          style={tab === "reports" ? undefined : { display: "none" }}
+        >
+          <AdminReports
+            active={tab === "reports"}
+            signedIn={token !== null}
+            onSessionEnded={endSession}
+            onOpenCount={setOpenReports}
+            onEditQuestion={async (questionId) => {
+              // The list holds only what its filters let through.
+              const question =
+                questions.find((candidate) => candidate.id === questionId) ?? (await findQuestion(questionId));
+              if (!question) return false;
+              startEditing(question);
+              return true;
+            }}
+          />
+        </section>
 
         {tab === "import" && (
           <section className="panel" role="tabpanel" id="admin-panel-import" aria-labelledby="admin-tab-import">
@@ -951,7 +1105,7 @@ export function AdminPage() {
             <p className="panel-hint">
               correct_answer can be the letter (A, B, C, D, E) or the full answer text. Leave the option
               columns empty for short-answer questions. For a written answer marked by the AI marker,
-              set type to <code>open-ended</code> and put the marking guide in correct_answer.
+              set Type to <code>open-ended</code> and put the marking guide in correct_answer.
             </p>
 
             <p className="panel-hint">
@@ -1010,6 +1164,7 @@ export function AdminPage() {
                 value={csv}
                 onChange={(event) => {
                   setCsv(event.target.value);
+                  setPendingImport(null);
                   // Typing or pasting over a loaded file means the note about that file no longer applies.
                   setSheetNote(null);
                 }}
@@ -1028,9 +1183,56 @@ export function AdminPage() {
             </button>
 
             <label className="toolbar-toggle">
-              <input type="checkbox" checked={keepDrafts} onChange={(event) => setKeepDrafts(event.target.checked)} />
+              <input type="checkbox" checked={keepDrafts} onChange={(event) => {
+                setKeepDrafts(event.target.checked);
+                setPendingImport(null);
+              }} />
               Save unfinished rows as drafts (kept out of tests until finished)
             </label>
+
+            {/* What the sheet would change, before it does. */}
+            {pendingImport && (
+              <div className="import-result" role="status" ref={importResultRef} tabIndex={-1}>
+                <p className="warning-banner">
+                  {fill(adminText.importChangesIntro, {
+                    count: String(pendingImport.preview.changes!.length),
+                    added: String(pendingImport.preview.importedCount)
+                  })}
+                </p>
+                <ul className="import-errors" style={{ color: "inherit" }}>
+                  {pendingImport.preview.changes!.map((item) => (
+                    <li key={`${item.row}-${item.what}`}>
+                      <strong>Row {item.row}:</strong> {item.what}
+                      {item.fields.map((field) => (
+                        <div key={field.field}>
+                          {field.field}: {field.from} → <strong>{field.to}</strong>
+                        </div>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+                {(pendingImport.preview.notes?.length ?? 0) > 0 && (
+                  <>
+                    <p className="panel-hint">{adminText.importChangesNotes}</p>
+                    <ul className="import-errors" style={{ color: "inherit" }}>
+                      {pendingImport.preview.notes!.map((note) => (
+                        <li key={`${note.row}-${note.message}`}>
+                          <strong>Row {note.row}:</strong> {note.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                <div className="import-template-actions">
+                  <button type="button" className="primary-button" onClick={() => void handleImport(pendingImport)} disabled={importing}>
+                    {adminText.importChangesSave}
+                  </button>
+                  <button type="button" className="ghost-button" onClick={() => setPendingImport(null)} disabled={importing}>
+                    {adminText.importChangesCancel}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Read out as a status, and focusable by script so it can take the
                 focus the disabled Import button lets go of. */}
@@ -1038,7 +1240,7 @@ export function AdminPage() {
               <div className="import-result" role="status" ref={importResultRef} tabIndex={-1}>
                 <p
                   className={
-                    importResult.importedCount + (importResult.updatedCount ?? 0) + (importResult.passagesCreated ?? 0) + (importResult.passagesUpdated ?? 0) > 0
+                    importResult.importedCount + (importResult.updatedCount ?? 0) + (importResult.unchangedCount ?? 0) + (importResult.passagesCreated ?? 0) + (importResult.passagesUpdated ?? 0) > 0
                       ? "success-banner"
                       : "warning-banner"
                   }
@@ -1046,6 +1248,7 @@ export function AdminPage() {
                   Imported {importResult.importedCount} question
                   {importResult.importedCount === 1 ? "" : "s"}
                   {(importResult.updatedCount ?? 0) > 0 ? `, updated ${importResult.updatedCount}` : ""}
+                  {(importResult.unchangedCount ?? 0) > 0 ? `, ${importResult.unchangedCount} already up to date` : ""}
                   {importResult.skippedCount > 0 ? `, skipped ${importResult.skippedCount}` : ""}
                   {(importResult.passagesCreated ?? 0) + (importResult.passagesUpdated ?? 0) > 0
                     ? `. Passages: ${importResult.passagesCreated ?? 0} added, ${importResult.passagesUpdated ?? 0} updated`
@@ -1077,6 +1280,23 @@ export function AdminPage() {
                       { rows: importResult.duplicateRows!.join(", ") }
                     )}
                   </p>
+                )}
+
+                {(importResult.exampleRows?.length ?? 0) > 0 && (
+                  <p className="panel-hint">{fill(adminText.importExampleRows, { rows: importResult.exampleRows!.join(", ") })}</p>
+                )}
+
+                {(importResult.notes?.length ?? 0) > 0 && (
+                  <details className="import-drafts">
+                    <summary>{fill(adminText.importNotes, { count: String(importResult.notes!.length) })}</summary>
+                    <ul className="import-errors" style={{ color: "inherit" }}>
+                      {importResult.notes!.map((note) => (
+                        <li key={`${note.row}-${note.message}`}>
+                          <strong>Row {note.row}:</strong> {note.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
 
                 {importResult.errors.length > 0 && (

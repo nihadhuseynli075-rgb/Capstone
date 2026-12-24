@@ -96,7 +96,7 @@ alter table questions
 
 alter table questions
   add constraint questions_type_check
-  check (type in ('multiple-choice', 'short-answer', 'open-ended'));
+  check (type in ('multiple-choice', 'multiple-select', 'short-answer', 'open-ended'));
 
 comment on column questions.correct_answer is
   'The answer text (never the option letter). For open-ended questions, the marking guide: what an answer needs for each mark.';

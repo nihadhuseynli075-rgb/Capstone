@@ -7,17 +7,20 @@
  * one to a line, and shown as plain lines they read as if they were the
  * options (Nihad, 7 Nov 2026). The lines after the question that start with a
  * number and ")" or "." are taken out of the heading and shown as a list of
- * their own, each with the number the options refer to.
+ * their own, each with the number the options refer to. What follows the list
+ * is shown under it, so a second group keeps its own heading.
  */
 
 import { MathText } from "./MathText";
 
-/** "1) text", "2. text", "3 ) text". */
-const STATEMENT = /^\s*(\d{1,2})\s*[).]\s*(.+)$/;
+/** "1) text", "2. text", "3 ) text". Not a time, a price or a decimal: "9.00 Breakfast". */
+const STATEMENT = /^\s*(\d{1,2})\s*(?:\)|\.(?!\d))\s*(.+)$/;
 
 export interface SplitPrompt {
   lead: string;
   statements: Array<{ number: string; text: string }>;
+  /** What is typed after the statements. */
+  after: string;
 }
 
 /**
@@ -28,7 +31,7 @@ export interface SplitPrompt {
 export function splitPrompt(prompt: string): SplitPrompt {
   const lines = prompt.split(/\r?\n/);
   const start = lines.findIndex((line, index) => index > 0 && STATEMENT.test(line));
-  if (start === -1) return { lead: prompt, statements: [] };
+  if (start === -1) return { lead: prompt, statements: [], after: "" };
 
   const statements: SplitPrompt["statements"] = [];
   let end = start;
@@ -39,30 +42,52 @@ export function splitPrompt(prompt: string): SplitPrompt {
     end += 1;
   }
 
-  // A blank line or more text after the list ends it; anything after stays
-  // with the question, so nothing typed is ever dropped.
-  if (statements.length < 2) return { lead: prompt, statements: [] };
-  const rest = lines.slice(end).join("\n").trim();
-  const lead = [lines.slice(0, start).join("\n").trim(), rest].filter(Boolean).join("\n");
-  return { lead, statements };
+  // A blank line or more text after the list ends it; anything after is kept
+  // in its place under the list, so nothing typed is ever dropped.
+  if (statements.length < 2) return { lead: prompt, statements: [], after: "" };
+  const lead = lines.slice(0, start).join("\n").trim();
+  return { lead, statements, after: lines.slice(end).join("\n").trim() };
 }
 
-export function PromptText({ prompt, part }: { prompt: string; part: "lead" | "statements" }) {
+export function PromptText({
+  prompt,
+  part,
+  subjectId,
+  lang
+}: {
+  prompt: string;
+  part: "lead" | "statements";
+  subjectId?: string;
+  lang?: string;
+}) {
   const split = splitPrompt(prompt);
-  if (part === "lead") return <MathText text={split.lead} />;
+  if (part === "lead") {
+    const lead = <MathText text={split.lead} subjectId={subjectId} />;
+    return lang ? <span lang={lang}>{lead}</span> : lead;
+  }
   if (split.statements.length === 0) return null;
 
   return (
-    <ol className="prompt-statements">
-      {split.statements.map((statement, index) => (
-        <li key={index}>
-          <span className="prompt-statement-number">{statement.number}</span>
-          <span>
-            <MathText text={statement.text} />
-          </span>
-        </li>
-      ))}
-    </ol>
+    <>
+      <ol className="prompt-statements" lang={lang}>
+        {split.statements.map((statement, index) => (
+          <li key={index}>
+            <span className="prompt-statement-number">{statement.number}</span>
+            <span>
+              <MathText text={statement.text} subjectId={subjectId} />
+            </span>
+          </li>
+        ))}
+      </ol>
+      {split.after && (
+        <>
+          <p className="prompt-after">
+            <PromptText prompt={split.after} part="lead" subjectId={subjectId} lang={lang} />
+          </p>
+          <PromptText prompt={split.after} part="statements" subjectId={subjectId} lang={lang} />
+        </>
+      )}
+    </>
   );
 }
 

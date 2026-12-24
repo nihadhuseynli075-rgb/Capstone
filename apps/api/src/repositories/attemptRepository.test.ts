@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { isMidSave } from "./attemptRepository";
+import { isMidSave, mayPassSoon, untilAnswered } from "./attemptRepository";
 
 const MINUTE = 60_000;
 const NOW = Date.parse("2026-10-14T12:00:00.000Z");
@@ -40,5 +40,37 @@ describe("isMidSave", () => {
 
   test("a submitted time that cannot be read counts as long ago", () => {
     assert.equal(isMidSave({ submittedAt: "not a time", questions: [{ studentAnswer: null }] }, NOW), false);
+  });
+});
+
+describe("untilAnswered: a write while the database cannot be reached", () => {
+  /** Answers each try with the next of these, and the last one from then on. */
+  const answering = (...errors: Array<{ code?: string } | null>) => {
+    let tries = 0;
+    return {
+      write: async () => ({ error: errors[Math.min(tries++, errors.length - 1)] }),
+      tries: () => tries
+    };
+  };
+
+  test("is made again until it goes through", async () => {
+    const db = answering({ code: "" }, { code: "57P01" }, null);
+    assert.equal((await untilAnswered(db.write, [1, 1, 1])).error, null);
+    assert.equal(db.tries(), 3);
+  });
+
+  test("is given up after the last wait", async () => {
+    const db = answering({});
+    assert.deepEqual((await untilAnswered(db.write, [1, 1])).error, {});
+    assert.equal(db.tries(), 3);
+  });
+
+  test("is not repeated when the database refused what was sent", async () => {
+    for (const code of ["22P02", "22P05", "23505", "42501", "PGRST204", "XX000"]) {
+      const db = answering({ code });
+      await untilAnswered(db.write, [1, 1]);
+      assert.equal(db.tries(), 1, code);
+      assert.equal(mayPassSoon({ code }), false);
+    }
   });
 });

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AttemptSummary } from "@grade9/shared";
 import { attemptScoreValue, countsForProgress } from "@grade9/shared";
-import { navigate } from "../app/router";
+import { navigate, replaceRoute, useRouteParam } from "../app/router";
 import { Ascent } from "../components/Ascent";
 import { useAuth } from "../features/auth/AuthContext";
 import { SignInAgainButton } from "../features/auth/SignInAgainButton";
+import { SignInToSeeTests } from "../features/auth/SignInToSeeTests";
 import { useClaimedHistoryVersion } from "../features/auth/useHistoryClaim";
 import { needsSignInAgain } from "../features/profile/profileText";
 import { formatDayTime, formatPercent, useLanguage } from "../lib/i18n";
@@ -23,8 +24,13 @@ export function HistoryPage() {
   // Guest tests moved onto the account after history was read: read it again.
   const claimedVersion = useClaimedHistoryVersion();
   const { language, t } = useLanguage();
-  // Which subject's climb is drawn and listed; null is every subject.
-  const [subjectFilter, setSubjectFilter] = useState<string | null>(null);
+  // Which subject's climb is drawn and listed; null is every subject. In the
+  // address (#/history?subject=math), so Back from a result finds the page as
+  // it was left, and swapped there rather than added, so choosing a subject is
+  // not a step of its own for Back.
+  const requestedSubject = useRouteParam("subject");
+  const setSubjectFilter = (id: string | null) =>
+    replaceRoute(id === null ? "/history" : `/history?subject=${encodeURIComponent(id)}`);
 
   // Oldest first, the order the climb is drawn in. Sorted here rather than
   // trusted from the API, so a store that lists newest first draws the same.
@@ -99,6 +105,7 @@ export function HistoryPage() {
         <button type="button" className="primary-button" onClick={() => navigate("/build")}>
           {t("history.first")}
         </button>
+        <SignInToSeeTests />
       </div>
     );
   }
@@ -122,6 +129,8 @@ export function HistoryPage() {
   // The subjects this student has actually sat, in the order first taken, so
   // the filter never offers a subject with nothing to show.
   const subjectIds = [...new Set(chronological.map((attempt) => attempt.subjectId))];
+  // A subject this history has nothing in, from an old address say, is no filter.
+  const subjectFilter = requestedSubject !== null && subjectIds.includes(requestedSubject) ? requestedSubject : null;
   const shown = subjectFilter
     ? attempts.filter((attempt) => attempt.subjectId === subjectFilter)
     : attempts;
@@ -206,6 +215,7 @@ export function HistoryPage() {
 
         {/* What the drawing shows, in words; the list below is every point on it. */}
         <p className="climb-note">{t("history.climbNote")}</p>
+        {climb.some((attempt) => !countsForProgress(attempt)) && <p className="climb-note">{t("history.notCounted")}</p>}
       </section>
 
       <section className="panel">

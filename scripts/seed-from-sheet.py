@@ -426,7 +426,12 @@ def sql_json(value) -> str:
 
 def migration_0009() -> str:
     body = (ROOT / "supabase" / "migrations" / "0009_written_answers.sql").read_text(encoding="utf-8")
-    return body.strip()
+    # 0009 knows three kinds of question, and 0017 added a fourth. Pasted as it
+    # is, running the seed again would take the fourth away.
+    three = "('multiple-choice', 'short-answer', 'open-ended')"
+    if three not in body:
+        raise SystemExit("0009_written_answers.sql no longer has the list of question types this script widens.")
+    return body.strip().replace(three, "('multiple-choice', 'multiple-select', 'short-answer', 'open-ended')")
 
 
 def counts(questions: list[Question]) -> dict:

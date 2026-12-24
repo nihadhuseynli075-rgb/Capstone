@@ -1,6 +1,6 @@
 import type { AiQuestionRequest, BankQuestion, QuestionDraft, QuestionReport, ReportStatus } from "@grade9/shared";
 import { safeSessionStorage } from "../lib/safeStorage";
-import { apiRequest } from "./apiClient";
+import { AI_REQUEST_TIMEOUT_MS, apiRequest } from "./apiClient";
 
 const TOKEN_KEY = "examPeak.adminToken";
 
@@ -74,23 +74,34 @@ export function writeQuestionsWithAi(
 ): Promise<{ questions: BankQuestion[]; dropped: number }> {
   return apiRequest("/api/admin/questions/generate", {
     method: "POST",
+    timeoutMs: AI_REQUEST_TIMEOUT_MS,
     body: request,
     token: getAdminToken() ?? undefined
   });
 }
 
-export function createQuestion(draft: QuestionDraft): Promise<{ question: BankQuestion }> {
+/** `id` is made when the form opens and sent with every try, so a lost answer cannot add the question twice. */
+export function createQuestion(draft: QuestionDraft, id?: string): Promise<{ question: BankQuestion }> {
   return apiRequest("/api/admin/questions", {
     method: "POST",
-    body: draft,
+    body: { ...draft, id },
     token: getAdminToken() ?? undefined
   });
 }
 
-export function updateQuestion(id: string, draft: QuestionDraft): Promise<{ question: BankQuestion }> {
+/**
+ * `updatedAt` is the version the edit began from: the API answers 409 when
+ * somebody has saved it since. `noPicture` says that a question waiting for
+ * its picture needs none, so it can go into tests.
+ */
+export function updateQuestion(
+  id: string,
+  draft: QuestionDraft,
+  { updatedAt, noPicture = false }: { updatedAt: string; noPicture?: boolean }
+): Promise<{ question: BankQuestion }> {
   return apiRequest(`/api/admin/questions/${id}`, {
     method: "PUT",
-    body: draft,
+    body: { ...draft, updatedAt, ...(noPicture ? { noPicture } : {}) },
     token: getAdminToken() ?? undefined
   });
 }
@@ -107,12 +118,24 @@ export interface ImportResponse {
   importedCount: number;
   /** Questions already in the bank under the same sheet key, updated rather than added again. */
   updatedCount?: number;
+  /** Questions already in the bank that the sheet says nothing new about. */
+  unchangedCount?: number;
   skippedCount: number;
   errors: Array<{ row: number; message: string }>;
   /** Rows left out because the question is already in the bank (or earlier in the paste). */
   duplicateRows?: number[];
   /** Rows saved as drafts, kept out of tests, with what is still missing. Only with keepDrafts. */
   draftRows?: Array<{ row: number; reason: string }>;
+  /** Rows that still are the template's examples, left out. */
+  exampleRows?: number[];
+  /** Remarks on rows that were read as they should be: no usable key, a saved answer that was kept. */
+  notes?: Array<{ row: number; message: string }>;
+  /** True when nothing was saved and this only says what would be. */
+  preview?: boolean;
+  /** Stands for exactly what would be, or was, saved: sent back as `seen` when going ahead. */
+  planned?: string;
+  /** Every value in the bank the sheet replaces, by question or passage. */
+  changes?: Array<{ row: number; what: string; fields: Array<{ field: string; from: string; to: string }> }>;
   /** Reading passages created or updated, from the questions' passage columns or a Reading texts sheet. */
   passagesCreated?: number;
   passagesUpdated?: number;
@@ -123,11 +146,14 @@ export interface ImportResponse {
  * `keepDrafts` saves a row that is not answerable yet (no options, a key the
  * paper does not publish, a passage not in the bank) as a draft instead of
  * skipping it. A Reading texts sheet sent here is imported as passages.
+ * `preview` saves nothing and answers with what the import would do. With `seen`
+ * (the `planned` of that answer) the answer is a preview again when the bank has
+ * changed since, and nothing is saved.
  */
-export function importQuestions(csv: string, options: { keepDrafts?: boolean } = {}): Promise<ImportResponse> {
+export function importQuestions(csv: string, options: { keepDrafts?: boolean; preview?: boolean; seen?: string } = {}): Promise<ImportResponse> {
   return apiRequest("/api/admin/questions/import", {
     method: "POST",
-    body: options.keepDrafts === undefined ? { csv } : { csv, keepDrafts: options.keepDrafts },
+    body: { csv, ...options },
     token: getAdminToken() ?? undefined
   });
 }
@@ -206,5 +232,9 @@ export interface MarkingCheckResult {
 
 /** Has the API mark a made-up answer with its own key, to prove written marking works. */
 export function runMarkingCheck(): Promise<MarkingCheckResult> {
-  return apiRequest("/api/admin/marking-check", { method: "POST", token: getAdminToken() ?? undefined });
+  return apiRequest("/api/admin/marking-check", {
+    method: "POST",
+    token: getAdminToken() ?? undefined,
+    timeoutMs: AI_REQUEST_TIMEOUT_MS
+  });
 }

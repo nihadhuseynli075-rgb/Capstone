@@ -68,7 +68,7 @@ function runSharedSmoke(apiUrl) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [path.join(root, "scripts", "smoke-test.mjs")], {
       cwd: root,
-      env: { ...process.env, SMOKE_API_URL: apiUrl, ADMIN_PASSWORD },
+      env: { ...process.env, SMOKE_API_URL: apiUrl, SMOKE_ALLOW_DATABASE: "1", ADMIN_PASSWORD },
       stdio: "inherit"
     });
     child.on("exit", (code) => resolve(code ?? 1));
@@ -2043,6 +2043,14 @@ async function main() {
       askShort.status === 200 && askShort.body.reason === "invalid" && askShort.body.problem === "too-short",
       JSON.stringify(askShort.body)
     );
+    for (const fullName of ["Exampeak Admin", "Support"]) {
+      const official = await patchProfile(carolToken, { fullName });
+      check(
+        `the name "${fullName}" is refused, since it would pass for the site's own`,
+        official.status === 400 && official.body.code === "name-invalid",
+        `${official.status} ${JSON.stringify(official.body)}`
+      );
+    }
     check("a reserved one says so", (await usernameAvailable(carolToken, "Admin")).body.reason === "reserved");
     check("asking about nothing is a bad request", (await call("/api/profile/username-available", { token: carolToken })).status === 400);
 
@@ -2480,6 +2488,20 @@ async function main() {
       JSON.stringify(signUpSession.body).slice(0, 200)
     );
     check("and the account now signs in", (await signInWith("hazel@standin.test", "confirmme1")).status === 200);
+
+    const mailsBefore = (await control("emails")).body.emails.length;
+    const signedUpAgain = await request(standin.url, "/auth/v1/signup?redirect_to=" + encodeURIComponent(signUpRedirect), {
+      method: "POST",
+      body: { email: "hazel@standin.test", password: "another1pass", data: { full_name: "Hazel" } }
+    });
+    check(
+      "signing up with an address that has an account is answered the same, and nothing is sent",
+      signedUpAgain.status === 200 &&
+        !signedUpAgain.body.access_token &&
+        signedUpAgain.body.identities?.length === 0 &&
+        (await control("emails")).body.emails.length === mailsBefore,
+      JSON.stringify(signedUpAgain.body).slice(0, 200)
+    );
     await control("mail", { confirmSignUp: false });
 
     section("Changing the password");
@@ -2563,8 +2585,8 @@ async function main() {
     });
     check(
       "a token from a session that has ended cannot delete the account",
-      strandedDelete.status === 401,
-      `got ${strandedDelete.status}`
+      strandedDelete.status === 401 && strandedDelete.body.code !== "account-gone",
+      `got ${strandedDelete.status} ${JSON.stringify(strandedDelete.body)}`
     );
     check(
       "and the account is still there",
@@ -2588,6 +2610,18 @@ async function main() {
       `${stillThere.status}, ${historyStillThere.length} attempts`
     );
 
+    const carolReport = await call(`/api/tests/${carolTest.id}/report`, {
+      method: "POST",
+      token: carolToken,
+      body: { studentKey: carolId, position: 0, reason: "other", details: "Words only Carol typed" }
+    });
+    const reportsBy = (key) => rows("question_reports", `?reporter_key=eq.${key}`);
+    check(
+      "a problem report carries who sent it",
+      carolReport.status < 300 && (await reportsBy(carolId))[0]?.details === "Words only Carol typed",
+      `${carolReport.status} ${JSON.stringify(carolReport.body)}`
+    );
+
     const deleted = await deleteCarol("  CAROL@standin.test ");
     check(
       "the account is deleted, whatever case the email is typed in",
@@ -2596,6 +2630,12 @@ async function main() {
     );
     const afterDelete = await call("/api/profile", { token: carolToken });
     check("its token stops working", afterDelete.status === 401, `got ${afterDelete.status}`);
+    const deletedTwice = await deleteCarol("carol@standin.test");
+    check(
+      "deleting it again says that the account is gone, for a page whose first answer was lost",
+      deletedTwice.status === 401 && deletedTwice.body.code === "account-gone",
+      `${deletedTwice.status} ${JSON.stringify(deletedTwice.body)}`
+    );
     check("the account is gone", (await control(`users/${carolId}`)).status === 404);
     check("so is its profile", (await rows("profiles", `?id=eq.${carolId}`)).length === 0);
     check(
@@ -2611,6 +2651,16 @@ async function main() {
       `${leftByKey.length} by key, ${leftById.length} by id`
     );
     const leftAnswers = await rows("attempt_questions", `?attempt_id=in.(${carolTest.id},${unlinkedTest.id})`);
+    const clearedReports = await reportsBy("deleted");
+    check(
+      "the report she sent stays, without her id or her words",
+      (await reportsBy(carolId)).length === 0 &&
+        clearedReports.length === 1 &&
+        clearedReports[0].details === "" &&
+        clearedReports[0].reporter_id === null &&
+        clearedReports[0].prompt.length > 0,
+      JSON.stringify(clearedReports)
+    );
     check("with every answer on them", leftAnswers.length === 0, `${leftAnswers.length} left`);
     check("and every photo", (await photoFiles(carolId)).length === 0, JSON.stringify(await photoFiles(carolId)));
 
@@ -3670,6 +3720,8 @@ async function main() {
       );
       const tooLong = await explain({ question: "x".repeat(301) });
       check("a question too long is refused before it is paid for", tooLong.status === 400, `got ${tooLong.status}`);
+      // The two that failed gave their places back, so two more use up the five.
+      await explain({});
       await explain({});
       const paidBefore = openai.requests.length;
       const spent = await explain({});

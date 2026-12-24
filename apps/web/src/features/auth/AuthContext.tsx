@@ -2,11 +2,22 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { cleanName, isReadableName } from "@grade9/shared";
-import { isSupabaseConfigured, supabase } from "../../lib/supabaseClient";
+import { forgetStoredSignIn, hasStoredSignIn, isSupabaseConfigured, supabase } from "../../lib/supabaseClient";
 import { clearSessionRecords, settleSessionRecords } from "../../lib/examSession";
 import { setSignedInUserId } from "../../lib/studentKey";
 import { onAgeRequired } from "../../services/apiClient";
 import { confirmAge as confirmAgeWithApi, fetchAgeStatus } from "../../services/profileApi";
+
+/**
+ * How long the first check of the stored sign-in may take. An old one is
+ * renewed first, and supabase-js tries that for about 25 seconds by itself
+ * when the service is out of reach; a service that never answers held up the
+ * whole site.
+ */
+const SIGN_IN_CHECK_MS = 35_000;
+
+/** How long a sign-out waits for the service before the browser forgets the account anyway. */
+const SIGN_OUT_WAIT_MS = 4000;
 
 /** Asking again where the account stands, after the API could not be reached: a little over three minutes in all. */
 const AGE_RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000];
@@ -17,6 +28,7 @@ import {
   forgetAuthRedirect,
   isGoogleSignInEnabled,
   rememberAuthRedirect,
+  resetRedirectUrl,
   signUpRedirectUrl,
   type AuthRedirectResult
 } from "./oauthRedirect";
@@ -77,6 +89,12 @@ interface AuthContextValue {
   /** Null until the stored session has been checked, so nothing flashes. */
   ready: boolean;
   user: AuthUser | null;
+  /**
+   * This browser holds a sign-in that could not be checked, because the
+   * service was out of reach. Not signed out: nothing of the account's may be
+   * dropped, and the app says so instead of showing a page (SignInUnchecked).
+   */
+  signInUnchecked: boolean;
   configured: boolean;
   /** How the last trip to Google, or email link, ended: for the page it landed on to report. */
   redirectResult: AuthRedirectResult | null;
@@ -132,9 +150,9 @@ interface AuthContextValue {
   /**
    * Emails a link for choosing a new password. Resolves the same way whether
    * or not the address has an account; Supabase does not say, and nor should
-   * the page.
+   * the page. After the new password the student goes on to `returnTo`.
    */
-  requestPasswordReset: (email: string) => Promise<void>;
+  requestPasswordReset: (email: string, returnTo?: string) => Promise<void>;
   /**
    * True once a password reset link has signed this tab in, until a new
    * password is saved or the student signs out. The app sends the student to
@@ -218,6 +236,21 @@ function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Waits for `task` to end, well or not, but no longer than `ms`. */
+async function atMost(task: Promise<unknown>, ms: number): Promise<void> {
+  let timer: number | undefined;
+  await Promise.race([
+    task.then(
+      () => undefined,
+      () => undefined
+    ),
+    new Promise<void>((resolve) => {
+      timer = window.setTimeout(resolve, ms);
+    })
+  ]);
+  window.clearTimeout(timer);
+}
+
 /**
  * The options for every trip to Google.
  *
@@ -234,6 +267,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(!isSupabaseConfigured);
   const [redirectResult, setRedirectResult] = useState<AuthRedirectResult | null>(null);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [signInUnchecked, setSignInUnchecked] = useState(false);
 
   const [ageStatus, setAgeStatus] = useState<AgeStatus | null>(null);
 
@@ -247,6 +281,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(nextUser);
     // Keep the API identity in step with the session before any request runs.
     setSignedInUserId(nextUser?.id ?? null);
+    setSignInUnchecked(false);
   }, []);
 
   const userId = user?.id ?? null;
@@ -301,13 +336,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // refresh or a tab coming back to focus reports the same account again, and
   // changes nothing.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || signInUnchecked) return;
     if (userId !== null && ageStatus !== "ok") return;
     if (settledFor.current === userId) return;
 
     settledFor.current = userId;
     settleSessionRecords();
-  }, [ready, userId, ageStatus]);
+  }, [ready, signInUnchecked, userId, ageStatus]);
 
   const markAgeRequired = useCallback(() => {
     setAgeStatus((current) => (current === null ? current : "pending"));
@@ -344,6 +379,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // the first page drawn is already the right one: never a flash of a
     // "page" made out of an error in the address.
     async function start() {
+      const slow = window.setTimeout(() => {
+        if (!active) return;
+        setSignInUnchecked(hasStoredSignIn());
+        setReady(true);
+      }, SIGN_IN_CHECK_MS);
+
       try {
         // Resolves once the client has read any sign-in the address carried
         // back, with the reason when that sign-in failed.
@@ -351,9 +392,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data } = await client.auth.getSession();
         if (!active) return;
 
+        // Could not be checked, which is not the same as signed out.
+        if (!data.session && hasStoredSignIn()) {
+          setSignInUnchecked(true);
+          return;
+        }
+
         applySession(data.session);
         setRedirectResult(finishAuthRedirect({ signedIn: data.session !== null, error }));
       } finally {
+        window.clearTimeout(slow);
         // Whatever went wrong above, the app must not sit on its loading screen.
         if (active) setReady(true);
       }
@@ -365,6 +413,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // in another tab, so the header never shows a stale account.
     const { data: subscription } = client.auth.onAuthStateChange((event, session) => {
       if (!active) return;
+      // No session, but the sign-in is still stored: it could not be renewed
+      // just now. A real sign-out removes it first.
+      if (!session && hasStoredSignIn()) return;
       applySession(session);
 
       // A password reset link signs the tab in with this event instead of
@@ -378,6 +429,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       subscription.subscription.unsubscribe();
     };
   }, [applySession]);
+
+  // The last sign-out, which can still be waiting for its answer.
+  const signingOut = useRef<Promise<unknown>>(Promise.resolve());
 
   const clearRedirectResult = useCallback(() => setRedirectResult(null), []);
 
@@ -407,6 +461,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback<AuthContextValue["signIn"]>(async ({ email, password }) => {
     if (!supabase) throw new AuthActionError(authErrorMessage("not-configured"), "not-configured");
+
+    // A sign-out still waiting for its answer would end the new session too.
+    await atMost(signingOut.current, SIGN_OUT_WAIT_MS);
 
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw authActionError(error);
@@ -469,14 +526,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // refused. Deleting the account is no different: deleting the user ends
     // all of its sessions on the server, so its sign-out here only has this
     // tab left to clear.
-    const { error } = await supabase.auth.signOut({ scope: "local" });
+    //
+    // The service can be out of reach, and supabase-js then keeps a sign-in
+    // it cannot renew and only returns the error. Whoever pressed Sign out on
+    // a shared computer has walked away by then, so after a few seconds this
+    // browser forgets the account whatever the service says.
+    const passedAgeCheck = ageStatusRef.current === "ok";
+    signingOut.current = supabase.auth.signOut({ scope: "local" });
+    await atMost(signingOut.current, SIGN_OUT_WAIT_MS);
+    if (hasStoredSignIn()) forgetStoredSignIn();
+    applySession(null);
+    setPasswordRecovery(false);
 
-    // The session change this causes already settles the tab (see the settling
-    // above). Said again so that does not depend on the event arriving, but
+    // The session change already settles the tab (see the settling above).
+    // Said again so that does not depend on it, but
     // only for an account that had passed the age check: one that had not
     // (signing out from the year step, say) never took the tab's records on,
     // so they are still the guest's paper and results, and are kept.
-    if (!error && ageStatusRef.current === "ok") clearSessionRecords();
+    if (passedAgeCheck) clearSessionRecords();
 
     // No new guest key is made here. A key whose tests were moved onto the
     // account is recorded as claimed and replaced the first time it is needed
@@ -485,7 +552,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // A key whose move never happened is kept, so those tests are still there
     // to be claimed at the next sign-in rather than stranded under a key this
     // browser has forgotten.
-  }, []);
+  }, [applySession]);
 
   const confirmAge = useCallback(async (birthYear?: number, confirmTooYoung = false): Promise<AgeOutcome> => {
     if (!supabase) throw new AuthActionError(authErrorMessage("not-configured"), "not-configured");
@@ -581,7 +648,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const requestPasswordReset = useCallback(async (email: string) => {
+  const requestPasswordReset = useCallback(async (email: string, returnTo?: string) => {
     if (!supabase) throw new AuthActionError(authErrorMessage("not-configured"), "not-configured");
 
     // The link comes back to the reset page. With pkce the code arrives in the
@@ -589,7 +656,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // project that does not allow this address sends the link to its Site URL
     // instead, and the PASSWORD_RECOVERY event above still finds the page.
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${authRedirectUrl()}#/reset-password`
+      redirectTo: resetRedirectUrl(returnTo)
     });
     if (error) throw authActionError(error);
   }, []);
@@ -600,6 +667,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       user,
+      signInUnchecked,
       configured: isSupabaseConfigured,
       redirectResult,
       clearRedirectResult,
@@ -625,6 +693,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       confirmAge,
       ready,
       user,
+      signInUnchecked,
       redirectResult,
       clearRedirectResult,
       signUp,

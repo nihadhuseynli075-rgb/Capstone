@@ -168,3 +168,41 @@ export async function setReportStatus(id: string, status: ReportStatus): Promise
   if (error) throw reportsError("update the report", error);
   return data ? fromRow(data) : null;
 }
+
+/** Attempts named in one request, so that a long history does not make an address too long to send. */
+const ATTEMPTS_PER_REQUEST = 100;
+
+/**
+ * Takes a student out of the reports they sent, before their account is
+ * deleted: who they were, and the words they typed. The report itself is about
+ * the question, and stays for the admin.
+ *
+ * Found by the account's own key, and by the account's tests as well: one sent
+ * as a guest kept the guest key when its test was moved onto the account. So
+ * this has to run while the tests are still there. A database without
+ * migration 0020 has no reports to clear.
+ */
+export async function forgetReporter(accountId: string, attemptIds: string[]): Promise<void> {
+  if (!supabaseAdmin) {
+    for (const report of memoryReports.values()) {
+      const theirs = report.reporterKey === accountId || report.reporterId === accountId;
+      if (!theirs && !(report.attemptId && attemptIds.includes(report.attemptId))) continue;
+      Object.assign(report, { reporterKey: "deleted", reporterId: null, details: "" });
+    }
+    return;
+  }
+
+  const cleared = { reporter_key: "deleted", reporter_id: null, details: "" };
+  const reports = () => supabaseAdmin!.from("question_reports").update(cleared);
+
+  const byKey = await reports().eq("reporter_key", accountId);
+  if (byKey.error) {
+    if (["42P01", "PGRST205"].includes(byKey.error.code)) return;
+    throw reportsError("clear the reports this account sent", byKey.error);
+  }
+
+  for (let start = 0; start < attemptIds.length; start += ATTEMPTS_PER_REQUEST) {
+    const { error } = await reports().in("attempt_id", attemptIds.slice(start, start + ATTEMPTS_PER_REQUEST));
+    if (error) throw reportsError("clear the reports this account sent", error);
+  }
+}

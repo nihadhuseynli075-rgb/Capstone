@@ -24,12 +24,12 @@ export function ImportTemplate() {
 
   useEffect(() => () => window.clearTimeout(resetTimer.current), []);
 
-  function download() {
-    const blob = new Blob([templateCsv(subjectId)], { type: "text/csv;charset=utf-8" });
+  function download(separator: "," | ";") {
+    const blob = new Blob([templateCsv(subjectId, separator)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = templateFileName(subjectId);
+    link.download = templateFileName(subjectId, separator);
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -58,7 +58,8 @@ export function ImportTemplate() {
             Azerbaijani Language uses the one-table layout (an Option A to E column each). English, Maths
             and Russian use the 12 and 26 April layout (all options in one Answer Options cell). Download a
             template to see example rows, fill it in (or have an AI tool convert your own sheet into it),
-            export it as CSV and drop it below.
+            export it as CSV and drop it below. Delete the example rows. If the template opens in Excel as
+            one single column, download the one with semicolons instead.
           </p>
         </div>
       </div>
@@ -82,8 +83,11 @@ export function ImportTemplate() {
       </div>
 
       <div className="import-template-actions">
-        <button type="button" className="primary-button" onClick={download}>
+        <button type="button" className="primary-button" onClick={() => download(",")}>
           Download {templateSubjectName(subjectId)} template (.csv)
+        </button>
+        <button type="button" className="ghost-button" onClick={() => download(";")}>
+          For Excel, with semicolons (.csv)
         </button>
         <button type="button" className="ghost-button" onClick={() => void copyInstruction()}>
           Copy instructions for AI

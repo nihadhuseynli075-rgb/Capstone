@@ -60,6 +60,12 @@ interface ProfileContextValue {
   removePhoto: () => Promise<void>;
   /** Deletes the account for good, then signs this browser out of it. */
   deleteAccount: (confirmEmail: string) => Promise<void>;
+  /**
+   * The account this tab was signed in to has been deleted, by the button or
+   * found out from the API, and the profile page has yet to say so.
+   */
+  accountDeleted: boolean;
+  clearAccountDeleted: () => void;
 }
 
 const ProfileContext = createContext<ProfileContextValue | null>(null);
@@ -81,6 +87,11 @@ function readCachedProfile(userId: string): StudentProfile | null {
   } catch {
     return null;
   }
+}
+
+/** Whether the API says that the account itself no longer exists. */
+function isAccountGone(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.code === "account-gone";
 }
 
 function cacheProfile(profile: StudentProfile | null): void {
@@ -109,6 +120,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<unknown>(null);
   const [loads, setLoads] = useState(0);
 
+  const [accountDeleted, setAccountDeleted] = useState(false);
+
   // The account whose sign-in was found to have ended. Kept by account, so
   // the next one to sign in in this tab starts without it.
   const [endedFor, setEndedFor] = useState<string | null>(null);
@@ -118,6 +131,24 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   // Who is signed in right now, for answers that arrive after that changed.
   const currentUserId = useRef(userId);
   currentUserId.current = userId;
+
+  /**
+   * After the account is gone: its saved profile is cleared, and so is the
+   * session, which is for nobody now.
+   */
+  const leaveDeletedAccount = useCallback(async () => {
+    cacheProfile(null);
+    setProfile(null);
+    // Before the sign-out, so the page has no moment of being merely signed out.
+    setAccountDeleted(true);
+    await signOut();
+  }, [signOut]);
+
+  const clearAccountDeleted = useCallback(() => setAccountDeleted(false), []);
+
+  useEffect(() => {
+    if (userId) setAccountDeleted(false);
+  }, [userId]);
 
   useEffect(() => {
     if (!ready) return;
@@ -168,6 +199,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        // Deleted, on another device or by a request whose answer was lost.
+        if (isAccountGone(cause)) {
+          void leaveDeletedAccount();
+          return;
+        }
+
         setStatus("error");
         setError(cause);
         if (needsSignInAgain(cause)) setEndedFor(userId);
@@ -176,7 +213,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [ready, userId, userEmail, loads, canLoad, markAgeRequired]);
+  }, [ready, userId, userEmail, loads, canLoad, markAgeRequired, leaveDeletedAccount]);
 
   const reload = useCallback(() => setLoads((count) => count + 1), []);
 
@@ -227,13 +264,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const deleteAccount = useCallback(
     async (confirmEmail: string) => {
-      await profileApi.deleteAccount(confirmEmail);
-      cacheProfile(null);
-      setProfile(null);
-      // The account is gone, so the session this browser holds is for nobody.
-      await signOut();
+      try {
+        await profileApi.deleteAccount(confirmEmail);
+      } catch (cause) {
+        // An earlier press did it, and only its answer was lost on the way.
+        // The API says so in as many words; "sign in again" alone proves nothing.
+        if (!isAccountGone(cause)) throw cause;
+      }
+      await leaveDeletedAccount();
     },
-    [signOut]
+    [leaveDeletedAccount]
   );
 
   const value = useMemo<ProfileContextValue>(
@@ -248,7 +288,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       updateDetails,
       uploadPhoto,
       removePhoto,
-      deleteAccount
+      deleteAccount,
+      accountDeleted,
+      clearAccountDeleted
     }),
     [
       profile,
@@ -261,7 +303,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       updateDetails,
       uploadPhoto,
       removePhoto,
-      deleteAccount
+      deleteAccount,
+      accountDeleted,
+      clearAccountDeleted
     ]
   );
 

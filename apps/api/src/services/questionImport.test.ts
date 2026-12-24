@@ -6,10 +6,10 @@ import {
   importQuestionsFromCsv,
   looksLikePassageSheet,
   parseCsv,
-  planImport,
   resolveCorrectAnswer,
   withoutDuplicates
 } from "./questionImport";
+import { planImport, type ImportBankQuestion } from "./importPlan";
 
 const header = "subject,topic,question,option_a,option_b,option_c,option_d,correct_answer";
 
@@ -1150,7 +1150,11 @@ describe("importing Nihad's workbook", () => {
   test("a choice question with no options yet is a draft", () => {
     const row = { ...azGrammar, A: "", B: "", C: "", D: "", E: "" };
     const kept = importQuestionsFromCsv(workbookSheet(row), { keepDrafts: true });
-    assert.equal(kept.drafts[0].type, "short-answer");
+    // The key is the letter C, so the options were forgotten: as a short answer
+    // it went into tests with "C" as the right answer.
+    assert.equal(kept.drafts[0].type, "multiple-choice");
+    assert.equal(kept.rows[0].status, "draft");
+    assert.match(kept.rows[0].reason ?? "", /no options yet/);
     const typed = importQuestionsFromCsv(workbookSheet({ ...row, "Answer Options (full)": "1) as 2) if" }), { keepDrafts: true });
     assert.equal(typed.drafts[0].type, "multiple-choice");
     assert.match(typed.rows[0].reason ?? "", /no options yet/);
@@ -1252,9 +1256,11 @@ describe("passages in a sheet", () => {
 
   test("a row with a sheet key is updated, not left out as a duplicate of the bank", () => {
     const result = importQuestionsFromCsv(workbookSheet(azGrammar, azGrammar));
-    const bank = result.drafts;
+    const bank: ImportBankQuestion[] = [
+      { ...result.drafts[0], id: "q-1", status: "ready", subtopic: null, createdAt: "", updatedAt: "", externalRef: result.rows[0].externalRef }
+    ];
     const plan = planImport(result, { bank, passages: new Map(), keepDrafts: false });
-    assert.equal(plan.items.length, 1);
+    assert.deepEqual(plan.items.map((item) => item.existingId), ["q-1"]);
     assert.deepEqual(plan.duplicateRows, [3]);
   });
 });
@@ -1347,7 +1353,7 @@ describe("Nihad's English-column workbooks", () => {
       { keepDrafts: true }
     );
     assert.deepEqual(promised.errors, []);
-    assert.equal(promised.rows[0].status, "draft");
+    assert.equal(promised.rows[0].status, "image-pending");
     assert.match(promised.rows[0].reason ?? "", /needs its picture/);
 
     const skipped = importQuestionsFromCsv(
@@ -1376,5 +1382,121 @@ describe("Nihad's English-column workbooks", () => {
     assert.equal(result.drafts[0].correctAnswer, "три");
     assert.equal(result.drafts[0].paperYear, 2026);
     assert.match(result.drafts[0].source ?? "", /12\.04\.2026/);
+  });
+});
+
+describe("cells that put a wrong question into tests", () => {
+  const read = (header: string, ...rows: string[]) => importQuestionsFromCsv([header, ...rows].join("\n"), { keepDrafts: true });
+  const plain = "subject,topic,question,correct_answer";
+
+  test("a written question is one when Type or Subtopic says so, in three languages", () => {
+    for (const kind of ["open-ended", "Open answer", "open question", "Развёрнутый ответ", "открытый ответ", "Açıq cavab", "YAZILI AÇIQ CAVAB"]) {
+      const result = read(`${plain},type`, `russian,writing,Напишите о тексте.,Guide,${kind}`);
+      assert.equal(result.drafts[0].type, "open-ended", kind);
+      assert.equal(result.rows[0].status, "ready", kind);
+    }
+    assert.equal(read(`${plain},subtopic`, "russian,writing,Напишите.,Guide,Развёрнутый ответ").drafts[0].type, "open-ended");
+  });
+
+  test("a marking guide with no kind and no options is a draft; an ordinary short answer is not", () => {
+    const guide = read(plain, '"english","writing","Describe the club.","Full marks: names the day, the place and one reason to join."');
+    assert.equal(guide.rows[0].status, "draft");
+    assert.equal(guide.drafts[0].type, "open-ended");
+    assert.match(guide.rows[0].reason ?? "", /marking guide/);
+    for (const answer of ["115", "(2x+1)(x+3)", "1-b, 2-c, 3-a", "on Friday after school", "question marks", "3 points"]) {
+      const short = read(plain, `english,grammar,Q?,"${answer}"`);
+      assert.deepEqual([short.drafts[0].type, short.rows[0].status], ["short-answer", "ready"], answer);
+    }
+  });
+
+  test("only a letter as the answer, without options, is a choice question without them", () => {
+    for (const answer of ["C", "(B)", "С"]) {
+      const result = read(plain, `english,grammar,Q?,${answer}`);
+      assert.deepEqual([result.drafts[0].type, result.rows[0].status], ["multiple-choice", "draft"], answer);
+    }
+    assert.equal(read(`${plain},option_a`, "english,grammar,Q?,A,one").rows[0].status, "draft");
+    assert.equal(read(`${plain},type`, "english,grammar,Q?,C,short-answer").rows[0].status, "ready");
+    // An article is an ordinary short answer.
+    assert.equal(read(plain, "english,grammar,I have ... dog,a").rows[0].status, "ready");
+  });
+
+  test("a sign or a spreadsheet error is not an answer when there are no options", () => {
+    for (const answer of ["-", "—", "?", "...", "N/A", "#REF!", "#N/A"]) {
+      for (const type of ["", "open-ended"]) {
+        assert.equal(read(`${plain},type`, `math,algebra,Q?,${answer},${type}`).rows[0].status, "draft", `${answer} ${type}`);
+      }
+    }
+    for (const answer of [">", "!", "0", "-4"]) assert.equal(read(plain, `math,algebra,Q?,${answer}`).rows[0].status, "ready", answer);
+  });
+
+  test("a matching answer is kept whole, and so is an option that starts with a letter and a dash", () => {
+    assert.equal(read(plain, 'english,grammar,Match.,"A - 4, B - 1, C - 3"').drafts[0].correctAnswer, "A - 4, B - 1, C - 3");
+    const levels = read(`${plain},option_a,option_b`, "english,grammar,Which?,A - level exam,O - level exam,A - level exam");
+    assert.equal(levels.drafts[0].correctAnswer, "A - level exam");
+  });
+
+  test("answer letters from a Russian keyboard: А, С and Е are read, В is asked about", () => {
+    const header = `${plain},option_a,option_b,option_c,option_d,option_e,type`;
+    const answer = (letter: string, type = "") => read(header, `math,algebra,Q?,"${letter}",1,2,3,4,5,${type}`);
+    assert.deepEqual(["А", "С", "Е", "с"].map((letter) => answer(letter).drafts[0].correctAnswer), ["1", "3", "5", "3"]);
+    assert.deepEqual(decodeAnswerSet(answer("А, С", "multi").drafts[0].correctAnswer), ["1", "3"]);
+    for (const row of [answer("В"), answer("А, В", "multi")]) {
+      assert.equal(row.rows[0].status, "draft");
+      assert.match(row.rows[0].reason ?? "", /Russian letter В/);
+    }
+    // An option that reads the same comes first: "с" is a Russian preposition.
+    assert.equal(read(header, "russian,grammar,Q?,с,в,на,под,с,из,").drafts[0].correctAnswer, "с");
+  });
+
+  test("a subject in Azerbaijani capitals is the subject", () => {
+    const result = read(plain, "RİYAZİYYAT,algebra,Q?,1", "RUS DİLİ,grammar,Q?,x", "AZƏRBAYCAN DİLİ,grammar,Q?,x", "İNGİLİS DİLİ,grammar,Q?,x");
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.drafts.map((draft) => draft.subjectId), ["math", "russian", "azerbaijani", "english"]);
+  });
+
+  test("any note in Image promises a picture unless it says no or names a page", () => {
+    const status = (note: string) => read(`${plain},image`, `math,geometry,Q?,1,"${note}"`).rows[0]?.status;
+    for (const note of ["Рис. 5", "ŞƏKİL", "График", "Fig. 3", "yes", "+", "PICTURE", "Şəkil var"]) assert.equal(status(note), "image-pending", note);
+    for (const note of ["", "no", "No picture", "none", "n/a", "-", "0", "нет", "yox", "Şəkil yoxdur", "p. 5", "стр. 7", "Scans: 05.04.2026 · C · p. 5", "Illustrations (if present)"]) {
+      assert.equal(status(note), "ready", note);
+    }
+  });
+
+  test("a fraction or ratio Excel turned into a date or time keeps a maths row a draft", () => {
+    for (const answer of ["01-May", "5-Jan", "01.май", "05 yan", "May-24", "01:03", "1:03:00"]) {
+      const result = read(plain, `math,algebra,Q?,${answer}`);
+      assert.equal(result.rows[0].status, "draft", answer);
+      assert.match(result.rows[0].reason ?? "", /Excel turned/);
+    }
+    assert.equal(read(`${plain},option_a,option_b`, "math,algebra,Q?,A,01-May,1/3").rows[0].status, "draft");
+    for (const answer of ["1/5", "3:10", "1.4", "x-5"]) assert.equal(read(plain, `math,algebra,Q?,${answer}`).rows[0].status, "ready", answer);
+    assert.equal(read(plain, "english,grammar,When?,5 May").rows[0].status, "ready");
+  });
+
+  test("a mistake in the row with the text leaves the text to the other questions about it", () => {
+    const header = `${plain},difficulty,passage title,passage text`;
+    const result = read(header, "english,reading,One?,a,4,The fair,It rained.", "english,reading,Two?,a,,The fair,", "english,reading,Three?,a,,The fair,");
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.passages.length, 1);
+
+    const lost = read(header, "physics,reading,One?,a,,The fair,It rained.", "english,reading,Two?,a,,The fair,");
+    const plan = planImport(lost, { bank: [], passages: new Map(), keepDrafts: true });
+    assert.match(plan.items[0].reason ?? "", /row 2, which has the text of this passage, was skipped/);
+  });
+
+  test("a question sheet with an id and a text column is read as questions", () => {
+    const header = "Question ID,Question (original),Correct Answer (official),Passage ID,Passage,Subject,Topic";
+    const csv = `${header}\n7,Who came?,Aysel,P9,Aysel came.,english,reading`;
+    assert.equal(looksLikePassageSheet(csv), false);
+    const { drafts, rows, passages } = importQuestionsFromCsv(csv);
+    assert.equal(drafts.length, 1);
+    assert.equal(rows[0].passageRef, "P9");
+    assert.equal(passages[0].draft.body, "Aysel came.");
+  });
+
+  test("the template's example rows are left out, a question typed over one is not", () => {
+    const result = read(`${plain},source`, "math,algebra,Solve for x: 3x + 5 = 20,5,Template example", "math,algebra,My own question,5,Template example");
+    assert.deepEqual(result.exampleRows, [2]);
+    assert.deepEqual(result.drafts.map((draft) => draft.prompt), ["My own question"]);
   });
 });

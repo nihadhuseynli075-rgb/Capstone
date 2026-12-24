@@ -1,6 +1,6 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
-import { birthYearProblem, cleanName, isReadableName, normalizeUsername, profileLimits } from "@grade9/shared";
+import { birthYearProblem, cleanName, isReadableName, isReservedName, normalizeUsername, profileLimits } from "@grade9/shared";
 import { PublicError } from "../lib/publicError";
 import {
   accountHoldsAnything,
@@ -10,9 +10,9 @@ import {
   recordAge,
   signUpBirthYear
 } from "../modules/student/accountAge";
-import { accountOf, requireAccount, signInAgain } from "../modules/student/requireAccount";
-import { liveAccount } from "../modules/student/studentAuth";
-import { deleteAttemptsFor } from "../repositories/attemptRepository";
+import { accountGone, accountOf, requireAccount, signInAgain } from "../modules/student/requireAccount";
+import { isTokenOfDeletedAccount, liveAccount } from "../modules/student/studentAuth";
+import { attemptIdsFor, deleteAttemptsFor } from "../repositories/attemptRepository";
 import {
   deleteAccount,
   ensureProfile,
@@ -22,6 +22,8 @@ import {
   UsernameTakenError,
   usernameOwnerId
 } from "../repositories/profileRepository";
+import { forgetReporter } from "../repositories/reportRepository";
+import { createUsernameCheckLimiter } from "../services/friendLookups";
 import {
   photoTypeOf,
   removePhotoAt,
@@ -64,8 +66,8 @@ profileRouter.use(
 /**
  * Deletes an account and everything that belongs to it.
  *
- * Photos first, then the pictures in the tests the student made, then test
- * history, then the account itself. Each step is safe to repeat, and the
+ * Photos first, then the pictures in the tests the student made, then who sent
+ * the problem reports they sent, then test history, then the account itself. Each step is safe to repeat, and the
  * account goes last: if anything before it fails, the student can still sign
  * in and try again, rather than being left with photos or tests that no
  * account can reach any more. (The tests themselves go with the account, by
@@ -74,6 +76,7 @@ profileRouter.use(
 async function eraseAccount(id: string): Promise<void> {
   await removePhotos(id);
   await removeAllPictures(bucketShelf(), id);
+  await forgetReporter(id, await attemptIdsFor(id));
   await deleteAttemptsFor(id);
   await deleteAccount(id);
   forgetAccount(id);
@@ -200,8 +203,9 @@ profileRouter.post("/age", async (request, response, next) => {
 
 profileRouter.get("/", async (_request, response, next) => {
   try {
+    // No profile, and none can be made: the account is gone (see ensureProfile).
     const profile = await ensureProfile(accountOf(response));
-    if (!profile) return response.status(401).json(signInAgain);
+    if (!profile) return response.status(401).json(accountGone);
 
     response.json({ profile: await withSignedPhoto(profile) });
   } catch (error) {
@@ -230,6 +234,7 @@ const nameField = z
           // such as "𠮷", passed the form and was then refused here.
           .refine((name) => name.length >= profileLimits.nameMin, "That name is too short.")
           .refine((name) => name.length <= profileLimits.nameMax, "That name is too long.")
+          .refine((name) => !isReservedName(name), "That name could be taken for someone who runs Exampeak. Choose another.")
       )
   );
 
@@ -246,6 +251,24 @@ const updateSchema = z
   .refine((value) => value.fullName !== undefined || value.username !== undefined, {
     message: "Send a name or a username to change."
   });
+
+/** Counted for the check and the save alike, since both say whether a username is taken (see friendLookups). */
+const usernameChecks = createUsernameCheckLimiter();
+
+/** Counts one username tried by this account. True when it is one too many, and the refusal has been sent. */
+function refusedForChecking(response: Response): boolean {
+  const waitMs = usernameChecks.take(accountOf(response).id);
+  if (waitMs === 0) return false;
+
+  const seconds = Math.ceil(waitMs / 1000);
+  response.setHeader("Retry-After", String(seconds));
+  response.status(429).json({
+    code: "too-many-username-checks",
+    retryAfterSeconds: seconds,
+    message: "You have tried a lot of usernames in a short time. Wait a while and try again."
+  });
+  return true;
+}
 
 profileRouter.patch("/", async (request, response, next) => {
   const parsed = updateSchema.safeParse(request.body);
@@ -265,6 +288,7 @@ profileRouter.patch("/", async (request, response, next) => {
     const checked = checkUsername(parsed.data.username);
     if (!checked.ok) return response.status(checked.refusal.status).json(checked.refusal);
     username = checked.username;
+    if (refusedForChecking(response)) return;
   }
 
   try {
@@ -324,6 +348,8 @@ profileRouter.get("/username-available", async (request, response, next) => {
       problem: checked.refusal.problem
     });
   }
+
+  if (refusedForChecking(response)) return;
 
   try {
     const owner = await usernameOwnerId(checked.username);
@@ -468,7 +494,11 @@ profileRouter.delete("/", async (request, response, next) => {
     // while their token still says the old one, and would be told their own
     // address does not match.
     const account = await liveAccount(request);
-    if (!account) return response.status(401).json(signInAgain);
+    if (!account) {
+      // Deleted already, by a request whose answer was lost, or only a session
+      // that has ended: the page needs to know which.
+      return response.status(401).json((await isTokenOfDeletedAccount(request)) ? accountGone : signInAgain);
+    }
 
     // An account with no email address cannot confirm this way, and deleting it
     // on an empty string is the one thing that must not happen. Every account

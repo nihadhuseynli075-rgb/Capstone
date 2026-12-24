@@ -9,7 +9,7 @@
 .ascent {
   --ascent-peak: var(--brand);
   --ascent-foot: var(--brand-strong);
-  --ascent-back: color-mix(in srgb, var(--brand) 22%, var(--surface));
+  --ascent-back: #c9e0ed;
   --ascent-line: #ffffff;
   --ascent-dot: #ffffff;
   --ascent-flag: var(--warning);
@@ -19,12 +19,24 @@
   margin: 0;
 }
 
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .ascent {
+    --ascent-back: color-mix(in srgb, var(--brand) 22%, var(--surface));
+  }
+}
+
 [data-theme="dark"] .ascent {
   /* The navy foot disappears into a dark page, so the dark ridge runs from the
      bright blue into a deeper one instead. */
   --ascent-foot: #0c5a8a;
-  --ascent-back: color-mix(in srgb, var(--brand) 26%, var(--surface));
+  --ascent-back: #1b4967;
   --ascent-camp: var(--brand);
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  [data-theme="dark"] .ascent {
+    --ascent-back: color-mix(in srgb, var(--brand) 26%, var(--surface));
+  }
 }
 
 .ascent-canvas {
@@ -133,7 +145,7 @@
 
   width: 22px;
   height: 18px;
-  margin: 16px 0 0 -14px;
+  margin: 26px 0 0;
   color: #ffffff;
 }
 

@@ -17,6 +17,16 @@ function limiterAt(start = 1_000_000) {
 }
 
 describe("createRateLimiter", () => {
+  test("a place given back can be taken again, and only one", () => {
+    const { limiter } = limiterAt();
+    limiter.giveBack("a");
+    assert.equal(limiter.take("a", 3), 0);
+    assert.ok(limiter.take("a") > 0);
+    limiter.giveBack("a");
+    assert.equal(limiter.take("a"), 0);
+    assert.ok(limiter.take("a") > 0);
+  });
+
   test("requests up to the limit go ahead", () => {
     const { limiter } = limiterAt();
     assert.equal(limiter.take("1.2.3.4"), 0);

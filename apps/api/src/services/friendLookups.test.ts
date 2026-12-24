@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { LOOKUPS_PER_ACCOUNT, LOOKUPS_PER_ADDRESS, canBeFound, createLookupLimiter } from "./friendLookups";
+import { LOOKUPS_PER_ACCOUNT, LOOKUPS_PER_ADDRESS, USERNAME_CHECKS_PER_ACCOUNT, canBeFound, createLookupLimiter, createUsernameCheckLimiter } from "./friendLookups";
 
 const MINUTE = 60_000;
 const SCHOOL = "203.0.113.7";
@@ -85,6 +85,15 @@ describe("createLookupLimiter", () => {
     for (let account = 0; account < 10; account += 1) lookUp(limiter, `student-${account}`, 30);
     advance(60 * MINUTE);
     assert.equal(lookUp(limiter, "student-0", 30), 30);
+  });
+});
+
+describe("createUsernameCheckLimiter", () => {
+  test("stops one account trying name after name, and nobody else", () => {
+    const limiter = createUsernameCheckLimiter({ now: () => 1_000_000 });
+    for (let index = 0; index < USERNAME_CHECKS_PER_ACCOUNT; index += 1) assert.equal(limiter.take("student-1"), 0);
+    assert.equal(limiter.take("student-1"), 60 * MINUTE);
+    assert.equal(limiter.take("student-2"), 0);
   });
 });
 

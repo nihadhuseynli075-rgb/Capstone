@@ -6,7 +6,9 @@
  * (to answer while the student is still typing), the API (the real check, since
  * a request does not have to come from the form) and the database (the last
  * check, in migration 0012). The SQL in that migration repeats the pattern and
- * the reserved list below; change them together.
+ * the reserved list below; change them together. `isReservedName` is not in the
+ * SQL, so a username made at sign-up can still break it: it is not shown to
+ * others (see toPerson in the API's friendRepository).
  *
  * A username is stored lowercase. Because it is, the unique index on it is
  * also a case-insensitive one: "Nihad" and "nihad" are the same name.
@@ -116,9 +118,64 @@ export function normalizeUsername(input: string): string {
   return unaccented.normalize("NFC");
 }
 
-/** Whether a normalised username is on the reserved list. */
+/**
+ * Words that make any name with them in it read as somebody who runs the
+ * site, in the site's three languages. Compared as whole words, in the form
+ * `normalizeUsername` gives them, so "Badmin" is a name like any other. The
+ * Russian for "teacher" is left out: it is also a family name.
+ */
+const officialWords = new Set([
+  "admin",
+  "admins",
+  "administrator",
+  "administrators",
+  "moderator",
+  "moderators",
+  "support",
+  "sysadmin",
+  "teacher",
+  "teachers",
+  "destek",
+  "muellim",
+  "muellime",
+  "админ",
+  "админы",
+  "администратор",
+  "администраторы",
+  "администрация",
+  "модератор",
+  "модераторы",
+  "поддержка",
+  "техподдержка"
+]);
+
+/** Cyrillic letters that look like a Latin one, or stand for it in the site's name written in Russian. */
+const LATIN_TWINS: Record<string, string> = {
+  а: "a", в: "b", е: "e", і: "i", к: "k", м: "m", н: "h", о: "o", п: "p", р: "p", с: "c", т: "t", у: "y", х: "x"
+};
+const latinised = (text: string) => text.replace(/[а-яі]/g, (letter) => LATIN_TWINS[letter] ?? letter);
+
+/**
+ * Whether a name, a full one or a username, would pass for the site itself or
+ * for somebody who runs it: the site's own name anywhere in it, however it is
+ * spaced, or one of the words above.
+ *
+ * Checked when a name is saved, and again where one is shown to others, since
+ * a sign-up writes its name straight into Supabase.
+ */
+export function isReservedName(name: string): boolean {
+  const text = normalizeUsername(name);
+  // "Ad-min" is read as one word as well as two.
+  const words = [text, text.replace(/(?<=\p{L})[-._](?=\p{L})/gu, "")].flatMap((version) => version.split(/[^\p{L}]+/u));
+  return (
+    latinised(text.replace(/[^\p{L}]+/gu, "")).includes("exampeak") ||
+    words.some((word) => officialWords.has(word) || officialWords.has(latinised(word)))
+  );
+}
+
+/** Whether a normalised username is on the reserved list, or reads as one of the site's own. */
 export function isReservedUsername(normalized: string): boolean {
-  return reservedFlat.has(normalized.replace(/[._]/g, ""));
+  return reservedFlat.has(normalized.replace(/[._]/g, "")) || isReservedName(normalized);
 }
 
 /**

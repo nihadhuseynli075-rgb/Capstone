@@ -72,7 +72,7 @@ interface LegalTexts {
 
 export const legalTexts: Record<Language, LegalTexts> = {
   en: {
-    updated: "Last updated: 16 November 2026",
+    updated: "Last updated: 24 December 2026",
     privacy: {
       title: "Privacy",
       intro:
@@ -91,7 +91,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           heading: "Age",
           paragraphs: [
             "New accounts are for students aged {age} and over. We ask only for the year you were born, never the date, so a new account is open to anyone born in {year} or earlier. Accounts made before this check began are not asked.",
-            "If you are younger, you can still use everything on the site without an account. Your tests, answers and scores are then stored on our server under a random code kept in your browser, not under your name. Clearing your browser's data for this site removes that code, so you can no longer reach those results, but it does not delete them from our server.",
+            "If you are younger, you can still build and take tests without an account. Friends, making tests and tests made by students need one. Without an account, your tests, answers and scores are stored on our server under a random code kept in your browser, not under your name. Clearing your browser's data for this site removes that code, so you can no longer reach those results, but it does not delete them from our server.",
             "Signing in with Google for the first time makes an account before we can ask. If the year given then is too late, we show it again so a mistake can be put right. Once it is confirmed, that new account is deleted. If it already holds tests, friends or a photo, it is not deleted but locked until we have looked at it. Tests taken before signing in are not lost: they stay under the browser's code."
           ]
         },
@@ -114,7 +114,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           heading: "Written answers and AI",
           paragraphs: [
             "Some questions ask you to write an answer in your own words. To mark it, your answer and the question are sent to an AI service: ChatGPT, made by OpenAI, or Gemini, made by Google. Your name and email address are not sent with them.",
-            "If you press Explain with AI under a mistake, the question, its right answer, your answer and anything you then type are sent to the same AI service: Gemini, made by Google, or ChatGPT, made by OpenAI. Your name, email address and account are not sent, so please do not type anything personal. What you typed is checked for harmful content first. We do not store the exchange, but the AI service may keep requests for a limited time, for example to check for misuse."
+            "If you press Explain with AI under a mistake, the question, its right answer, your answer and anything you then type are sent to the same AI service: Gemini, made by Google, or ChatGPT, made by OpenAI. Your name, email address and account are not sent, so please do not type anything personal. What you typed is checked for harmful content first. We keep the exchange on our server for about a day, so you can ask on, and do not save it to your account. The AI service may keep requests for a limited time, for example to check for misuse."
           ]
         },
         {
@@ -137,7 +137,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
         {
           heading: "What Exampeak is",
           paragraphs: [
-            "A practice site for Grade 9 students getting ready for their final exams. The questions come from past papers.",
+            "A practice site for Grade 9 students getting ready for their final exams. Questions in our own bank come mostly from past papers. Tests made by students hold questions they wrote themselves.",
             "Scores here are for practice. They do not predict or change your real exam result."
           ]
         },
@@ -160,7 +160,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
         {
           heading: "Mistakes",
           paragraphs: [
-            "We check the questions and answers, but some may still be wrong.",
+            "We check the questions and answers in our own bank, but some may still be wrong. Tests made by students are not checked before they are published.",
             "If you find a mistake, tell us at {contact}.",
             "The site may sometimes be unavailable, for example while it is being updated."
           ]
@@ -176,7 +176,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
   },
 
   ru: {
-    updated: "Обновлено 16 ноября 2026 г.",
+    updated: "Обновлено 24 декабря 2026 г.",
     privacy: {
       title: "Конфиденциальность",
       intro:
@@ -195,7 +195,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           heading: "Возраст",
           paragraphs: [
             "Новые аккаунты — для учеников от {age} лет. Мы спрашиваем только год рождения, а не дату, поэтому новый аккаунт может завести любой, кто родился в {year} году или раньше. Аккаунты, созданные до начала этой проверки, мы не спрашиваем.",
-            "Если вы младше, всем на сайте можно пользоваться и без аккаунта. Тогда ваши тесты, ответы и баллы хранятся на нашем сервере под случайным кодом из вашего браузера, а не под вашим именем. Если очистить данные этого сайта в браузере, код удалится и к этим результатам больше нельзя будет вернуться, но с нашего сервера они не удалятся.",
+            "Если вы младше, составлять и проходить тесты можно и без аккаунта. Для друзей, создания своих тестов и тестов других учеников аккаунт нужен. Без аккаунта ваши тесты, ответы и баллы хранятся на нашем сервере под случайным кодом из вашего браузера, а не под вашим именем. Если очистить данные этого сайта в браузере, код удалится и к этим результатам больше нельзя будет вернуться, но с нашего сервера они не удалятся.",
             "При первом входе через Google аккаунт создаётся раньше, чем мы успеваем спросить. Если указанный год слишком поздний, мы покажем его ещё раз, чтобы можно было исправить ошибку. После подтверждения этот новый аккаунт удаляется. Если в нём уже есть тесты, друзья или фото, он не удаляется, а блокируется, пока мы его не проверим. Тесты, пройденные до входа, не пропадают: они остаются под кодом браузера."
           ]
         },
@@ -218,7 +218,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           heading: "Письменные ответы и ИИ",
           paragraphs: [
             "В некоторых заданиях нужно написать ответ своими словами. Чтобы его проверить, ваш ответ и само задание отправляются в сервис на основе ИИ: ChatGPT компании OpenAI или Gemini компании Google. Ваше имя и адрес почты вместе с ними не отправляются.",
-            "Если под ошибкой нажать «Объяснить с помощью ИИ», задание, верный ответ, ваш ответ и всё, что вы затем напишете, отправляются в тот же сервис ИИ: Gemini компании Google или ChatGPT компании OpenAI. Ваше имя, адрес почты и аккаунт не отправляются, поэтому, пожалуйста, не пишите ничего личного. Написанное вами сначала проверяется на вредное содержание. Мы не храним переписку, но сервис ИИ может хранить запросы ограниченное время, например для проверки на злоупотребления."
+            "Если под ошибкой нажать «Объяснить с помощью ИИ», задание, верный ответ, ваш ответ и всё, что вы затем напишете, отправляются в тот же сервис ИИ: Gemini компании Google или ChatGPT компании OpenAI. Ваше имя, адрес почты и аккаунт не отправляются, поэтому, пожалуйста, не пишите ничего личного. Написанное вами сначала проверяется на вредное содержание. Переписка остаётся на нашем сервере примерно на сутки, чтобы вы могли задать ещё вопрос, и в аккаунте не сохраняется. Сервис ИИ может хранить запросы ограниченное время, например для проверки на злоупотребления."
           ]
         },
         {
@@ -241,7 +241,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
         {
           heading: "Что такое Exampeak",
           paragraphs: [
-            "Сайт для девятиклассников, которые готовятся к выпускным экзаменам. Задания взяты из экзаменов прошлых лет.",
+            "Сайт для девятиклассников, которые готовятся к выпускным экзаменам. Задания в нашем банке в основном взяты из экзаменов прошлых лет. В тестах, созданных учениками, есть задания, которые они написали сами.",
             "Баллы здесь тренировочные. Они не предсказывают и не меняют ваш настоящий результат на экзамене."
           ]
         },
@@ -264,7 +264,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
         {
           heading: "Ошибки",
           paragraphs: [
-            "Мы проверяем задания и ответы, но ошибки всё же возможны.",
+            "Мы проверяем задания и ответы в нашем банке, но ошибки всё же возможны. Тесты, созданные учениками, перед публикацией не проверяются.",
             "Если вы нашли ошибку, напишите нам: {contact}.",
             "Иногда сайт может быть недоступен, например во время обновления."
           ]
@@ -280,7 +280,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
   },
 
   az: {
-    updated: "Yenilənib: 16 noyabr 2026",
+    updated: "Yenilənib: 24 dekabr 2026",
     privacy: {
       title: "Məxfilik",
       intro:
@@ -299,7 +299,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           heading: "Yaş",
           paragraphs: [
             "Yeni hesablar {age} yaş və yuxarı şagirdlər üçündür. Biz tarixi deyil, yalnız doğum ilinizi soruşuruq, ona görə də {year} ilində və ya daha əvvəl doğulmuş hər kəs yeni hesab yarada bilər. Bu yoxlama başlamazdan əvvəl yaradılmış hesablardan soruşmuruq.",
-            "Daha kiçiksinizsə, saytdakı hər şeydən hesab olmadan da istifadə edə bilərsiniz. Bu halda testləriniz, cavablarınız və ballarınız adınızla deyil, brauzerinizdəki təsadüfi kodla serverimizdə saxlanılır. Brauzerdə bu saytın məlumatlarını təmizləsəniz, kod silinəcək və həmin nəticələrə artıq çata bilməyəcəksiniz, lakin onlar serverimizdən silinmir.",
+            "Daha kiçiksinizsə, hesab olmadan da test qurub həll edə bilərsiniz. Dostlar, öz testini hazırlamaq və şagirdlərin hazırladığı testlər üçün hesab lazımdır. Hesab olmadan testləriniz, cavablarınız və ballarınız adınızla deyil, brauzerinizdəki təsadüfi kodla serverimizdə saxlanılır. Brauzerdə bu saytın məlumatlarını təmizləsəniz, kod silinəcək və həmin nəticələrə artıq çata bilməyəcəksiniz, lakin onlar serverimizdən silinmir.",
             "Google ilə ilk dəfə daxil olduqda hesab biz soruşmazdan əvvəl yaradılır. Bildirilən il çox gecdirsə, səhvi düzəltmək üçün onu yenidən göstəririk. Təsdiqləndikdən sonra bu yeni hesab silinir. Hesabda artıq testlər, dostlar və ya şəkil varsa, o silinmir: biz ona baxana qədər bağlı qalır. Daxil olmazdan əvvəl həll edilmiş testlər itmir: onlar brauzerin kodu ilə qalır."
           ]
         },
@@ -322,7 +322,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           heading: "Yazılı cavablar və süni intellekt",
           paragraphs: [
             "Bəzi suallarda cavabı öz sözlərinizlə yazmaq lazımdır. Onu yoxlamaq üçün cavabınız və sualın özü süni intellekt xidmətinə göndərilir: OpenAI şirkətinin ChatGPT və ya Google şirkətinin Gemini xidmətinə. Adınız və e-poçt ünvanınız onlarla birlikdə göndərilmir.",
-            "Səhvin altında «Süni intellektlə izah et» düyməsini bassanız, sual, onun düzgün cavabı, sizin cavabınız və sonra yazdıqlarınız eyni süni intellekt xidmətinə göndərilir: Google şirkətinin Gemini və ya OpenAI şirkətinin ChatGPT xidmətinə. Adınız, e-poçt ünvanınız və hesabınız göndərilmir, ona görə də şəxsi heç nə yazmayın. Yazdıqlarınız əvvəlcə zərərli məzmuna görə yoxlanılır. Biz yazışmanı saxlamırıq, lakin süni intellekt xidməti sorğuları məhdud müddət, məsələn, sui-istifadəni yoxlamaq üçün saxlaya bilər."
+            "Səhvin altında «Süni intellektlə izah et» düyməsini bassanız, sual, onun düzgün cavabı, sizin cavabınız və sonra yazdıqlarınız eyni süni intellekt xidmətinə göndərilir: Google şirkətinin Gemini və ya OpenAI şirkətinin ChatGPT xidmətinə. Adınız, e-poçt ünvanınız və hesabınız göndərilmir, ona görə də şəxsi heç nə yazmayın. Yazdıqlarınız əvvəlcə zərərli məzmuna görə yoxlanılır. Davam edib sual verə biləsiniz deyə yazışma təxminən bir gün serverimizdə qalır və hesabınızda saxlanılmır. Süni intellekt xidməti sorğuları məhdud müddət, məsələn, sui-istifadəni yoxlamaq üçün saxlaya bilər."
           ]
         },
         {
@@ -345,7 +345,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
         {
           heading: "Exampeak nədir",
           paragraphs: [
-            "Buraxılış imtahanlarına hazırlaşan 9-cu sinif şagirdləri üçün məşq saytı. Suallar keçmiş illərin imtahanlarından götürülüb.",
+            "Buraxılış imtahanlarına hazırlaşan 9-cu sinif şagirdləri üçün məşq saytı. Bankımızdakı suallar əsasən keçmiş illərin imtahanlarından götürülüb. Şagirdlərin hazırladığı testlərdə onların özlərinin yazdığı suallar var.",
             "Buradakı ballar məşq üçündür. Onlar əsl imtahan nəticənizi nə proqnozlaşdırır, nə də dəyişir."
           ]
         },
@@ -368,7 +368,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
         {
           heading: "Səhvlər",
           paragraphs: [
-            "Sualları və cavabları yoxlayırıq, amma bəzilərində yenə səhv ola bilər.",
+            "Bankımızdakı sualları və cavabları yoxlayırıq, amma bəzilərində yenə səhv ola bilər. Şagirdlərin hazırladığı testlər dərc edilməzdən əvvəl yoxlanılmır.",
             "Səhv tapsanız, bizə yazın: {contact}.",
             "Sayt bəzən, məsələn yenilənərkən, açılmaya bilər."
           ]

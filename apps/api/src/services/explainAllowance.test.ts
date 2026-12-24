@@ -25,12 +25,28 @@ describe("createExplainAllowance", () => {
     assert.equal(allowance.claim("s", "a:2"), false);
   });
 
-  it("starts again a day after the first", () => {
-    let time = 0;
+  it("starts again at midnight in Baku, not 24 hours after the first", () => {
+    // 20:00 in Baku is 16:00 UTC.
+    let time = Date.UTC(2026, 11, 1, 16);
     const allowance = createExplainAllowance({ perDay: 1, now: () => time });
     allowance.claim("s", "a:1");
     allowance.settle("s", "a:1", true);
-    time = 24 * 60 * 60 * 1000;
+    time = Date.UTC(2026, 11, 1, 19, 59);
+    assert.equal(allowance.claim("s", "a:2"), false, "23:59 the same day");
+    time = Date.UTC(2026, 11, 1, 20);
+    assert.equal(allowance.claim("s", "a:1"), true, "a follow-up on yesterday's question is free");
+    assert.equal(allowance.claim("s", "a:2"), true, "midnight");
+    allowance.settle("s", "a:2", true);
+    assert.equal(allowance.claim("s", "a:3"), false, "and the new day has its own limit");
+  });
+
+  it("does not change the day while an explanation is being written", () => {
+    let time = Date.UTC(2026, 11, 1, 19, 59);
+    const allowance = createExplainAllowance({ perDay: 1, now: () => time });
+    allowance.claim("s", "a:1");
+    time = Date.UTC(2026, 11, 1, 20, 1);
+    assert.equal(allowance.claim("s", "a:2"), false);
+    allowance.settle("s", "a:1", true);
     assert.equal(allowance.claim("s", "a:2"), true);
   });
 });

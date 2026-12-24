@@ -41,6 +41,12 @@ export interface AuthRedirectResult {
    * that cannot use it (see finishAuthRedirect).
    */
   errorCode: "otp_expired" | "identity_already_exists" | "access_denied" | "other-browser" | null;
+  /**
+   * Good news from an email link that did not sign in here: a new account's
+   * address is confirmed, or the first of the two links that change an email
+   * address has been opened and the other is still to do.
+   */
+  notice?: "email-confirmed" | "other-link-next";
 }
 
 interface PendingRedirect {
@@ -105,8 +111,11 @@ export function authRedirectUrl(): string {
   return `${window.location.origin}${window.location.pathname}`;
 }
 
-/** The query parameter a sign-up confirmation link carries its page in. */
+/** The query parameter a sign-up or password reset link carries its page in. */
 const NEXT_PARAMETER = "next";
+
+/** The query parameter that marks a password reset link, the one mark a link that failed still has. */
+const RESET_PARAMETER = "reset";
 
 /**
  * Where the link in a sign-up confirmation email comes back to: this page,
@@ -122,23 +131,67 @@ const NEXT_PARAMETER = "next";
  * page on the Site URL's host is, and so is one matching a Redirect URL like
  * "http://localhost:5173/**". One that is not lands on the Site URL instead,
  * on the home page as before.
+ *
+ * The page is always there, the home page too: it is also how the link is
+ * recognised when it is opened in another browser (see finishAuthRedirect).
  */
 export function signUpRedirectUrl(returnTo?: string): string {
-  const next = safeReturnPath(returnTo);
-  return next === "/" ? authRedirectUrl() : `${authRedirectUrl()}?${NEXT_PARAMETER}=${encodeURIComponent(next)}`;
+  return `${authRedirectUrl()}?${NEXT_PARAMETER}=${encodeURIComponent(safeReturnPath(returnTo))}`;
 }
 
-/** The page a sign-up confirmation link was carrying, read before anything tidies the address. */
-const signUpNext = new URLSearchParams(window.location.search).get(NEXT_PARAMETER);
+/**
+ * Where the link in a password reset email comes back to: the reset page. The
+ * mark and the page to go to afterwards ride in the query for the same reason
+ * as above: the route in the hash is lost when the link fails.
+ */
+export function resetRedirectUrl(returnTo?: string): string {
+  const next = safeReturnPath(returnTo);
+  const query = next === "/" ? "" : `&${NEXT_PARAMETER}=${encodeURIComponent(next)}`;
+  return `${authRedirectUrl()}?${RESET_PARAMETER}=1${query}#/reset-password`;
+}
+
+/** What the address said as the page opened, read before anything tidies it. */
+const openedWith = new URLSearchParams(window.location.search);
+const markedReset = openedWith.has(RESET_PARAMETER);
+
+/** The page a sign-up confirmation link was carrying. */
+const signUpNext = markedReset ? null : openedWith.get(NEXT_PARAMETER);
+
+/** The reset page, still knowing where the student was going. */
+const resetRoute = signInRoute("reset-password", markedReset ? openedWith.get(NEXT_PARAMETER) : null);
+
+/**
+ * Whether this page load is the first of the two links that change an email
+ * address. Supabase comes back with "message=Confirmation link accepted..."
+ * and nothing else. Only that it is there is used, never its words: anybody
+ * can write an address.
+ */
+let firstOfTwoLinks =
+  !hasAuthParameters(window.location) &&
+  (openedWith.has("message") || new URLSearchParams(window.location.hash.slice(1)).has("message"));
 
 /**
  * Whether this page load is a password reset link come back with its
- * "?code=", read before anything tidies the address. Its route survives the
- * trip (see requestPasswordReset), which is how it is told from the others.
+ * "?code=", read before anything tidies the address. It is told from the
+ * others by its mark, or, sent before links had one, by its route.
  */
 let resetLinkCode =
-  new URLSearchParams(window.location.search).has("code") &&
-  window.location.hash.split("?")[0] === "#/reset-password";
+  openedWith.has("code") && (markedReset || window.location.hash.split("?")[0] === "#/reset-password");
+
+/**
+ * Whether the code in the address was no use because another browser holds the
+ * other half of it (see hasStoredCodeVerifier): this one has none, or one from
+ * some other request, which the server turns down.
+ */
+function codeIsForAnotherBrowser(outcome: { signedIn: boolean; error: AuthError | null }): boolean {
+  const unused = !outcome.signedIn || new URLSearchParams(window.location.search).has("code");
+  return (
+    unused &&
+    (outcome.error === null ||
+      outcome.error.code === "bad_code_verifier" ||
+      outcome.error.code === "pkce_code_verifier_not_found")
+  );
+}
 
 /** Why a reset link did nothing here, for a page that only prints the English (see AuthRedirectResult). */
 const OTHER_BROWSER_MESSAGE =
@@ -186,14 +239,21 @@ function takePendingRedirect(): PendingRedirect | null {
  * Returns how it went, for the page they land on to report, or null when
  * there is nothing to report: the page was not opened by a redirect, or it
  * was an email link that worked. A sign-up confirmation goes on to the page
- * that asked for the sign-up; a password reset link this browser could not
- * use stays on the reset page to say so; any other email link lands where it
- * pointed.
+ * that asked for the sign-up, or to the sign-in page, which says that the
+ * address is confirmed, in a browser that cannot use its code; a password
+ * reset link that did not work goes to the reset page to say so; any other
+ * email link lands where it pointed.
  */
 export function finishAuthRedirect(outcome: {
   signedIn: boolean;
   error: AuthError | null;
 }): AuthRedirectResult | null {
+  if (firstOfTwoLinks) {
+    firstOfTwoLinks = false;
+    replaceRoute(outcome.signedIn ? "/profile" : "/login");
+    return { intent: "email-link", error: null, errorCode: null, notice: "other-link-next" };
+  }
+
   if (resetLinkCode) {
     resetLinkCode = false;
 
@@ -207,30 +267,38 @@ export function finishAuthRedirect(outcome: {
     // That used to show the plain request form, with the code left in the
     // address and no word of why; the reset page now says so, above the form
     // that sends a link which will work there. Other failures go on as before.
-    const unused = !outcome.signedIn || new URLSearchParams(window.location.search).has("code");
-    const elsewhere =
-      outcome.error === null ||
-      outcome.error.code === "bad_code_verifier" ||
-      outcome.error.code === "pkce_code_verifier_not_found";
-
-    if (unused && elsewhere) {
+    if (codeIsForAnotherBrowser(outcome)) {
       openedByRedirect = false;
       forgetAuthRedirect();
-      replaceRoute("/reset-password");
+      replaceRoute(resetRoute);
       // Someone already signed in here is shown the form for choosing a new
       // password instead, which needs no link.
       return outcome.signedIn ? null : { intent: "email-link", error: OTHER_BROWSER_MESSAGE, errorCode: "other-browser" };
     }
   }
 
+  // A sign-up confirmation opened in another browser than the one that signed
+  // up. Supabase has confirmed the address, but the code it sent back can only
+  // be swapped by the browser that asked for it, so this one is not signed in.
+  // The student still ends up where they were going, by way of the sign-in
+  // page, which says that the address is confirmed; without a word of it they
+  // could not tell that the link had worked. The unusable code leaves the
+  // address.
+  if (signUpNext !== null && openedWith.has("code") && codeIsForAnotherBrowser(outcome)) {
+    openedByRedirect = false;
+    forgetAuthRedirect();
+    replaceRoute(outcome.signedIn ? safeReturnPath(signUpNext) : signInRoute("login", signUpNext));
+    return outcome.signedIn
+      ? null
+      : { intent: "email-link", error: null, errorCode: null, notice: "email-confirmed" };
+  }
+
   if (!openedByRedirect) {
-    // A sign-up confirmation opened in another browser than the one that
-    // signed up. Supabase has confirmed the address, but the code it sent back
-    // can only be swapped by the browser that asked for it, so this one is not
-    // signed in. The student still ends up where they were going, by way of
-    // the sign-in page, and the unusable code leaves the address.
+    // Left in the address by a link that was dealt with before a reload.
     if (signUpNext !== null) {
       replaceRoute(outcome.signedIn ? safeReturnPath(signUpNext) : signInRoute("login", signUpNext));
+    } else if (markedReset) {
+      replaceRoute(resetRoute);
     }
     return null;
   }
@@ -242,16 +310,26 @@ export function finishAuthRedirect(outcome: {
   const returnTo = pending ? pending.returnTo : (signUpNext ?? undefined);
 
   if (outcome.error || !outcome.signedIn) {
+    // A reset link that has expired or was used before: a new one is asked for
+    // on the reset page, which says so. Signing in or up, all the sign-in page
+    // could offer, is no help to someone who forgot the password.
+    const errorCode = redirectErrorCode(outcome.error);
+    if (markedReset && !outcome.signedIn && errorCode === "otp_expired") {
+      replaceRoute(resetRoute);
+      return { intent, error: redirectErrorMessage(outcome.error, intent), errorCode };
+    }
+
     // Whoever is still signed in hears about it on their profile: connecting
     // Google starts there, and sending a signed-in student to the sign-in page
     // only bounces them off it again, taking the message with them. Someone
     // signed out goes back to the sign-in page, still knowing where it leads.
     replaceRoute(outcome.signedIn ? "/profile" : signInRoute("login", returnTo));
-    return { intent, error: redirectErrorMessage(outcome.error, intent), errorCode: redirectErrorCode(outcome.error) };
+    return { intent, error: redirectErrorMessage(outcome.error, intent), errorCode };
   }
 
   if (!pending) {
     if (signUpNext !== null) replaceRoute(safeReturnPath(signUpNext));
+    else if (markedReset) replaceRoute(resetRoute);
     return null;
   }
 
@@ -261,9 +339,6 @@ export function finishAuthRedirect(outcome: {
   replaceRoute(pending.intent === "link" ? "/profile" : safeReturnPath(pending.returnTo));
   return { intent, error: null, errorCode: null };
 }
-
-const supabaseUrl = import.meta.env.SUPABASE_URL;
-const supabaseKey = import.meta.env.SUPABASE_PUBLISHABLE_KEY;
 
 let providersRequest: Promise<Record<string, boolean>> | null = null;
 
@@ -277,7 +352,11 @@ let providersRequest: Promise<Record<string, boolean>> | null = null;
  * reaches a page that is already open.
  */
 export async function isGoogleSignInEnabled(): Promise<boolean> {
-  providersRequest ??= fetch(`${supabaseUrl}/auth/v1/settings`, { headers: { apikey: supabaseKey ?? "" } })
+  // Read here rather than as the file loads, so that the rest of it can be
+  // tested outside Vite, which is what fills these in.
+  providersRequest ??= fetch(`${import.meta.env.SUPABASE_URL}/auth/v1/settings`, {
+    headers: { apikey: import.meta.env.SUPABASE_PUBLISHABLE_KEY ?? "" }
+  })
     .then(async (response) => {
       if (!response.ok) throw unreachableError(response.status);
       const settings = (await response.json()) as { external?: Record<string, boolean> };

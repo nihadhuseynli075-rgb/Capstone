@@ -15,7 +15,8 @@ import type { WrittenMark } from "./writtenMarking";
  * Multiple choice has to match exactly, since the student picked from a list.
  * Short answer ignores case (Azerbaijani's included, see answersMatch) and
  * extra spacing, and takes a number in any exactly equal form with or without
- * its unit ("2/10" for "1/5", "115" for "115°"). Nothing looser: a rounded
+ * its unit ("2/10" for "1/5", "115" for "115°", "252 seconds" for "252" where
+ * the question asks for seconds). Nothing looser: a rounded
  * decimal or another unit is still wrong, since anything cleverer risks
  * marking a wrong answer correct.
  */
@@ -31,7 +32,7 @@ export function isAnswerCorrect(question: AttemptQuestion, answer: string): bool
     return answerSetsMatch(answer, question.correctAnswer);
   }
 
-  return answersMatch(answer, question.correctAnswer);
+  return answersMatch(answer, question.correctAnswer, question.prompt);
 }
 
 export interface MarkedAttempt {

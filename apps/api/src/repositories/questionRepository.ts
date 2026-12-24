@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { BankQuestion, Difficulty, QuestionDraft, QuestionStatus, QuestionType } from "@grade9/shared";
 import { isUuid } from "../lib/ids";
 import { containsPattern, containsText, needsTextCheck } from "../lib/likePattern";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
+import type { ImportBankQuestion, SavedField } from "../services/importPlan";
 import { statusAfterSave } from "../services/questionStatus";
 import { readTranslations } from "../services/questionTranslations";
 
@@ -43,6 +45,8 @@ interface QuestionRow {
   /** 0017; absent on a database from before it. */
   passage_id?: string | null;
   passage_order?: number | null;
+  /** 0008; the sheet key of an imported question. */
+  external_ref?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -227,6 +231,28 @@ export async function listQuestions(filter: QuestionFilter = {}): Promise<BankQu
     : questions;
 }
 
+/** The whole bank with the sheet keys, for an import to find the questions its rows are. */
+export async function listQuestionsForImport(): Promise<ImportBankQuestion[]> {
+  if (!supabaseAdmin) {
+    const refs = new Map([...memoryRefs].map(([ref, id]) => [id, ref]));
+    return [...memoryQuestions.values()].map((question) => ({ ...question, externalRef: refs.get(question.id) ?? null }));
+  }
+
+  const client = supabaseAdmin;
+  const rows = (await readAllPages(
+    (from, to) =>
+      client
+        .from("questions")
+        .select("*", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    "list questions"
+  )) as QuestionRow[];
+  const refs = new Map(rows.map((row) => [row.id, row.external_ref ?? null]));
+  return withoutRepeats(rows.map(toQuestion)).map((question) => ({ ...question, externalRef: refs.get(question.id) ?? null }));
+}
+
 export async function getQuestion(id: string): Promise<BankQuestion | null> {
   if (!supabaseAdmin) {
     return memoryQuestions.get(id) ?? null;
@@ -265,6 +291,37 @@ export async function createQuestions(drafts: QuestionDraft[]): Promise<BankQues
   return (data as QuestionRow[]).map(toQuestion);
 }
 
+/**
+ * Adds one question under an id the admin form made when it opened.
+ *
+ * The form sends the same id with every try. A question whose answer was lost
+ * on the way back is already in the bank under it, so pressing Add again
+ * brings that one up to date rather than adding a second copy.
+ */
+export async function createQuestionOnce(id: string, draft: QuestionDraft): Promise<BankQuestion> {
+  if (!supabaseAdmin) {
+    const again = await updateQuestion(id, draft);
+    if (again && again !== "changed") return again;
+    const now = new Date().toISOString();
+    const question: BankQuestion = { ...draft, status: "ready", subtopic: null, id, createdAt: now, updatedAt: now };
+    memoryQuestions.set(id, question);
+    return question;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from("questions")
+    .insert({ ...toRow(draft), id })
+    .select("*")
+    .maybeSingle();
+  if (error?.code === "23505") {
+    const again = await updateQuestion(id, draft);
+    if (again && again !== "changed") return again;
+  }
+  if (error || !data) throw new Error(`Failed to save questions: ${error?.message ?? "nothing came back"}`);
+
+  return toQuestion(data as QuestionRow);
+}
+
 /** One row of a spreadsheet import, with what an import decides that the admin form does not. */
 export interface ImportedQuestion {
   draft: QuestionDraft;
@@ -273,18 +330,50 @@ export interface ImportedQuestion {
   subtopic: string | null;
   /**
    * The question's paper and number ("dim-2026-04-05-az-c:q37"), or null.
-   * A row whose ref is already in the bank updates that question instead of
-   * adding a second copy, so a sheet can be fixed and imported again.
+   * A row whose question is already in the bank updates it instead of adding
+   * a second copy, so a sheet can be fixed and imported again.
    */
   externalRef: string | null;
+  /** The question in the bank this row is (see planImport), or left out for a new one. */
+  existingId?: string | null;
+  /** What an update writes; everything else about the question stays as it is. */
+  changed?: readonly SavedField[];
 }
+
+/** The column each part of a question is kept in. */
+const columnOf: Record<SavedField, string> = {
+  subjectId: "subject_id",
+  topicId: "topic_id",
+  difficulty: "difficulty",
+  type: "type",
+  prompt: "prompt",
+  options: "options",
+  correctAnswer: "correct_answer",
+  marks: "marks",
+  explanation: "explanation",
+  imageUrl: "image_url",
+  paperYear: "paper_year",
+  source: "source",
+  translations: "translations",
+  passageId: "passage_id",
+  passageOrder: "passage_order",
+  status: "status",
+  subtopic: "subtopic",
+  externalRef: "external_ref"
+};
 
 /** The memory store's external_ref column: ref to question id. */
 const memoryRefs = new Map<string, string>();
 
-/** Saves an import: questions whose ref is already in the bank are updated, the rest added. */
+/**
+ * Saves an import: the rows that are a question in the bank update it, the
+ * rest are added. An update writes only what planImport found to be different,
+ * so nothing an admin added by hand is replaced by a blank cell. `updated` has
+ * only the questions something was written to.
+ */
 export async function saveImportedQuestions(
-  items: ImportedQuestion[]
+  items: ImportedQuestion[],
+  freed: readonly string[] = []
 ): Promise<{ created: BankQuestion[]; updated: BankQuestion[] }> {
   const created: BankQuestion[] = [];
   const updated: BankQuestion[] = [];
@@ -292,12 +381,19 @@ export async function saveImportedQuestions(
 
   if (!supabaseAdmin) {
     const now = new Date().toISOString();
+    for (const [ref, id] of memoryRefs) if (freed.includes(id)) memoryRefs.delete(ref);
     for (const item of items) {
-      const existingId = item.externalRef ? memoryRefs.get(item.externalRef) : undefined;
-      const existing = existingId ? memoryQuestions.get(existingId) : undefined;
-      if (existing) {
-        const question: BankQuestion = { ...existing, ...item.draft, status: item.status, subtopic: item.subtopic, updatedAt: now };
+      const existing = item.existingId ? memoryQuestions.get(item.existingId) : undefined;
+      if (item.existingId) {
+        if (!existing || !item.changed?.length) continue;
+        const { externalRef, ...values } = { ...item.draft, status: item.status, subtopic: item.subtopic, externalRef: item.externalRef };
+        const written = Object.fromEntries(Object.entries(values).filter(([field]) => item.changed?.includes(field as SavedField)));
+        const question: BankQuestion = { ...existing, ...written, updatedAt: now };
         memoryQuestions.set(question.id, question);
+        if (item.changed.includes("externalRef") && externalRef) {
+          for (const [ref, id] of memoryRefs) if (id === question.id) memoryRefs.delete(ref);
+          memoryRefs.set(externalRef, question.id);
+        }
         updated.push(question);
       } else {
         const question: BankQuestion = {
@@ -317,56 +413,140 @@ export async function saveImportedQuestions(
   }
 
   const client = supabaseAdmin;
-  const refs = [...new Set(items.flatMap((item) => (item.externalRef ? [item.externalRef] : [])))];
-  const idByRef = new Map<string, string>();
-
-  for (let start = 0; start < refs.length; start += 200) {
-    const { data, error } = await client
-      .from("questions")
-      .select("id, external_ref")
-      .in("external_ref", refs.slice(start, start + 200));
-    if (error) throw new Error(`Failed to save questions: ${error.message}`);
-    for (const row of (data ?? []) as Array<{ id: string; external_ref: string }>) idByRef.set(row.external_ref, row.id);
-  }
-
   const row = (item: ImportedQuestion) => ({
     ...toRow(item.draft, item.status),
     subtopic: item.subtopic,
     external_ref: item.externalRef
   });
 
-  const fresh = items.filter((item) => !item.externalRef || !idByRef.has(item.externalRef));
+  // A key can be in one place only, so one that moves is taken off its old question first.
+  for (const id of freed) {
+    const { error } = await client.from("questions").update({ external_ref: null }).eq("id", id);
+    if (error) throw new Error(`Failed to update question: ${error.message}`);
+  }
+
+  const fresh = items.filter((item) => !item.existingId);
   if (fresh.length > 0) {
     const { data, error } = await client.from("questions").insert(fresh.map(row)).select("*");
-    if (error) throw new Error(`Failed to save questions: ${error.message}`);
+    // With the code, so that a key another import has just taken can be told from a failure.
+    if (error) throw Object.assign(new Error(`Failed to save questions: ${error.message}`), { code: error.code });
     created.push(...(data as QuestionRow[]).map(toQuestion));
   }
 
   for (const item of items) {
-    const id = item.externalRef ? idByRef.get(item.externalRef) : undefined;
-    if (!id) continue;
-    // Written in full, passage included, so a passage taken off in the sheet goes.
+    if (!item.existingId || !item.changed?.length) continue;
+    const full: Record<string, unknown> = { ...row(item), ...toRow(item.draft, item.status, true) };
     const { data, error } = await client
       .from("questions")
-      .update({ ...row(item), ...toRow(item.draft, item.status, true) })
-      .eq("id", id)
+      .update(Object.fromEntries(item.changed.map((field) => [columnOf[field], full[columnOf[field]]])))
+      .eq("id", item.existingId)
       .select("*")
       .maybeSingle();
-    if (error) throw new Error(`Failed to update question: ${error.message}`);
+    if (error) throw Object.assign(new Error(`Failed to update question: ${error.message}`), { code: error.code });
     if (data) updated.push(toQuestion(data as QuestionRow));
   }
 
   return { created, updated };
 }
 
-export async function updateQuestion(id: string, draft: QuestionDraft): Promise<BankQuestion | null> {
+/**
+ * Puts the questions of these passages in the order of their numbers on the
+ * paper, the ones without a number after them as they were. An import of only
+ * some of a passage's rows counts its places from 1 again, beside the ones the
+ * others already have.
+ */
+export async function renumberPassages(passageIds: readonly string[]): Promise<void> {
+  if (passageIds.length === 0) return;
+  const numberOf = (ref: string | null | undefined) => {
+    const match = /:q(\d+)$/.exec(ref ?? "");
+    return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+  };
+  interface Place {
+    id: string;
+    passageId: string;
+    order: number | null;
+    number: number;
+    createdAt: string;
+  }
+
+  let places: Place[];
+  if (!supabaseAdmin) {
+    const refs = new Map([...memoryRefs].map(([ref, id]) => [id, ref]));
+    places = [...memoryQuestions.values()].flatMap((question) =>
+      question.passageId !== null && passageIds.includes(question.passageId)
+        ? [{ id: question.id, passageId: question.passageId, order: question.passageOrder, number: numberOf(refs.get(question.id)), createdAt: question.createdAt }]
+        : []
+    );
+  } else {
+    const { data, error } = await supabaseAdmin
+      .from("questions")
+      .select("id, passage_id, passage_order, external_ref, created_at")
+      .in("passage_id", [...passageIds]);
+    if (error) throw new Error(`Failed to put the questions of a passage in order: ${error.message}`);
+    places = ((data ?? []) as Array<{ id: string; passage_id: string; passage_order: number | null; external_ref: string | null; created_at: string }>).map(
+      (row) => ({ id: row.id, passageId: row.passage_id, order: row.passage_order, number: numberOf(row.external_ref), createdAt: row.created_at })
+    );
+  }
+
+  for (const passageId of new Set(passageIds)) {
+    const inOrder = places
+      .filter((place) => place.passageId === passageId)
+      .sort(
+        (a, b) =>
+          a.number - b.number ||
+          (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+          a.createdAt.localeCompare(b.createdAt) ||
+          (a.id < b.id ? -1 : 1)
+      );
+    for (const [index, place] of inOrder.entries()) {
+      if (place.order === index + 1) continue;
+      if (!supabaseAdmin) {
+        const question = memoryQuestions.get(place.id);
+        if (question) memoryQuestions.set(place.id, { ...question, passageOrder: index + 1 });
+        continue;
+      }
+      const { error } = await supabaseAdmin.from("questions").update({ passage_order: index + 1 }).eq("id", place.id);
+      if (error) throw new Error(`Failed to put the questions of a passage in order: ${error.message}`);
+    }
+  }
+}
+
+/**
+ * Whether a question already reads as this save would leave it: the save was
+ * made before, and only its answer was lost on the way back.
+ */
+function alreadySaved(question: BankQuestion, draft: QuestionDraft, noPicture: boolean): boolean {
+  return (
+    question.status === statusAfterSave(question.status, draft, noPicture) &&
+    (Object.keys(draft) as Array<keyof QuestionDraft>).every((key) => isDeepStrictEqual(question[key], draft[key]))
+  );
+}
+
+/**
+ * Saves an edit. Null when the question is gone.
+ *
+ * `openedAt` is the question's updatedAt as the form opened it. When somebody
+ * has saved it since, nothing is written and the answer is "changed":
+ * otherwise a page left open put its old answer back over a corrected one.
+ *
+ * `noPicture` is the admin saying that a question waiting for its picture
+ * needs none.
+ */
+export async function updateQuestion(
+  id: string,
+  draft: QuestionDraft,
+  { openedAt, noPicture = false }: { openedAt?: string; noPicture?: boolean } = {}
+): Promise<BankQuestion | null | "changed"> {
   if (!supabaseAdmin) {
     const existing = memoryQuestions.get(id);
     if (!existing) return null;
+    if (openedAt !== undefined && openedAt !== existing.updatedAt) {
+      return alreadySaved(existing, draft, noPicture) ? existing : "changed";
+    }
     const updated: BankQuestion = {
       ...existing,
       ...draft,
-      status: statusAfterSave(existing.status, draft),
+      status: statusAfterSave(existing.status, draft, noPicture),
       updatedAt: new Date().toISOString()
     };
     memoryQuestions.set(id, updated);
@@ -390,20 +570,24 @@ export async function updateQuestion(id: string, draft: QuestionDraft): Promise<
   if (!current) return null;
 
   const saved = current as { status: string | null; passage_id?: string | null };
-  const status = statusAfterSave((saved.status ?? "ready") as QuestionStatus, draft);
+  const status = statusAfterSave((saved.status ?? "ready") as QuestionStatus, draft, noPicture);
   // A passage taken off the question has to be cleared, not left out.
   const writePassage = draft.passageId !== null || (saved.passage_id ?? null) !== null;
 
-  const { data, error } = await supabaseAdmin
-    .from("questions")
-    .update(toRow(draft, status, writePassage))
-    .eq("id", id)
+  // In the update itself, so a save that lands between the read above and
+  // this one is noticed too.
+  const update = supabaseAdmin.from("questions").update(toRow(draft, status, writePassage)).eq("id", id);
+  const { data, error } = await (openedAt === undefined ? update : update.eq("updated_at", openedAt))
     .select("*")
     .maybeSingle();
 
   if (error) throw new Error(`Failed to update question: ${error.message}`);
+  if (data) return toQuestion(data as QuestionRow);
+  if (openedAt === undefined) return null;
 
-  return data ? toQuestion(data as QuestionRow) : null;
+  const now = await getQuestion(id);
+  if (!now) return null;
+  return alreadySaved(now, draft, noPicture) ? now : "changed";
 }
 
 /** The memory store's "on delete set null": a deleted passage's questions keep going without it. */

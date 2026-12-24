@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { BankQuestion, OwnQuestion, StudentTestDraft } from "@grade9/shared";
 import { studentTestLimits } from "@grade9/shared";
-import { buildPaper, canSeeTest, checkDraft, isUploadedPicture, OWN_QUESTION_TOPIC, studentTestSchema } from "./studentTests";
+import { questionsOf, readListRows } from "../repositories/studentTestRepository";
+import {
+  bankForPicking,
+  buildPaper,
+  canSeeTest,
+  checkDraft,
+  isUploadedPicture,
+  OWN_QUESTION_TOPIC,
+  shownPicks,
+  studentTestSchema
+} from "./studentTests";
 
 const BUCKET = "https://project.supabase.co/storage/v1/object/public/question-images/";
 
@@ -244,5 +254,94 @@ describe("studentTestSchema", () => {
     });
 
     assert.equal(parsed.success, true);
+  });
+});
+
+describe("how much a test may hold (R1223-Nihad-S16)", () => {
+  const long = (count: number, explanation = 2000) =>
+    draft({ items: Array.from({ length: count }, () => own({ explanation: "e".repeat(explanation) })) });
+
+  test("a picture link longer than any the upload makes is refused", () => {
+    const link = `${BUCKET}11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.jpg`;
+    assert.equal(problemOf(draft({ items: [own({ imageUrl: link })] })), null);
+    assert.match(problemOf(draft({ items: [own({ imageUrl: `${BUCKET}${"a".repeat(150_000)}.jpg` })] })) ?? "", /upload button/);
+  });
+
+  test("a full test of ordinary questions is saved, one filled to every limit is not", () => {
+    assert.equal(problemOf(long(30, 1500)), null);
+    const filled = own({ prompt: "p".repeat(2000), options: ["a", "b", "c", "d"].map((o) => o.repeat(300)), correctAnswer: "a".repeat(300), explanation: "e".repeat(2000) });
+    assert.match(problemOf(draft({ items: Array.from({ length: 30 }, () => filled) })) ?? "", /too much text/);
+  });
+
+  test("a long test from before the limit can still be edited, but not made longer", () => {
+    const saved = long(30, 2000);
+    const savedTextLength = 70_000;
+    assert.ok("problem" in checkDraft(saved, { bucketPrefix: BUCKET }));
+    assert.ok("draft" in checkDraft(saved, { bucketPrefix: BUCKET, savedTextLength }));
+    assert.ok("problem" in checkDraft(saved, { bucketPrefix: BUCKET, savedTextLength: 60_100 }));
+  });
+});
+
+describe("the question bank in the site language (R1223-Nihad-B03)", () => {
+  const translated = bankQuestion({
+    prompt: "Find the area of the circle",
+    translations: { ru: { prompt: "Найдите площадь круга", options: ["а", "б"] } }
+  });
+  const plain = bankQuestion({ id: "22222222-2222-4222-8222-222222222222", prompt: "Solve the equation" });
+  const prompts = (options: Parameters<typeof bankForPicking>[1]) =>
+    bankForPicking([translated, plain], options).map((question) => question.prompt);
+
+  test("is shown translated, and in its own words where it is not", () => {
+    assert.deepEqual(prompts({ language: "ru" }), ["Найдите площадь круга", "Solve the equation"]);
+    assert.deepEqual(prompts({}), ["Find the area of the circle", "Solve the equation"]);
+  });
+
+  test("is searched in the words that are shown, and still in its own", () => {
+    assert.deepEqual(prompts({ language: "ru", search: "ПЛОЩАДЬ" }), ["Найдите площадь круга"]);
+    assert.deepEqual(prompts({ language: "ru", search: "circle" }), ["Найдите площадь круга"]);
+    assert.deepEqual(prompts({ language: "en", search: "площадь" }), []);
+  });
+
+  test("never shows an answer, or one question of a reading passage", () => {
+    const [shown] = bankForPicking([translated, bankQuestion({ passageId: "p" })], { language: "ru" });
+    assert.equal("correctAnswer" in shown, false);
+    assert.equal(bankForPicking([bankQuestion({ passageId: "p" })], {}).length, 0);
+  });
+
+  test("picks of a saved test come in the site language, and null once they have left the bank", () => {
+    const picks = shownPicks([translated.id, "gone"], new Map([[translated.id, translated]]), "ru");
+    assert.equal(picks[translated.id]?.prompt, "Найдите площадь круга");
+    assert.equal(picks.gone, null);
+  });
+});
+
+describe("a list of tests reads no questions (R1223-Nihad-S16)", () => {
+  test("asks for the two columns that count them", async () => {
+    const asked: string[] = [];
+    const { data } = await readListRows(async (columns) => {
+      asked.push(columns);
+      return { data: [{ question_count: 5, bank_question_ids: ["x", "y"] }], error: null };
+    });
+    assert.equal(asked.length, 1);
+    assert.doesNotMatch(asked[0], /\bitems\b/);
+    assert.deepEqual(questionsOf(data[0]), { written: 3, bankIds: ["x", "y"] });
+  });
+
+  test("and counts from the questions on a database without migration 0022", async () => {
+    const items = [own(), { kind: "bank", questionId: "x" }];
+    const { data, error } = await readListRows(async (columns) =>
+      columns.includes("question_count")
+        ? { data: null, error: { code: "42703", message: "column student_tests.question_count does not exist" } }
+        : { data: [{ items }], error: null }
+    );
+    assert.equal(error, null);
+    assert.deepEqual(questionsOf(data[0]), { written: 1, bankIds: ["x"] });
+  });
+
+  test("another failure is not tried again", async () => {
+    let tries = 0;
+    const { error } = await readListRows(async () => ({ data: null, error: { code: `5${(tries += 1)}`, message: "down" } }));
+    assert.equal(tries, 1);
+    assert.equal(error?.message, "down");
   });
 });

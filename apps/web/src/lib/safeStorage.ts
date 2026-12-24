@@ -24,6 +24,8 @@ export interface SafeStorage {
    */
   setItem(key: string, value: string): boolean;
   removeItem(key: string): void;
+  /** Every stored key that starts with `prefix`. */
+  keys(prefix: string): string[];
 }
 
 function createSafeStorage(name: StorageName): SafeStorage {
@@ -62,11 +64,27 @@ function createSafeStorage(name: StorageName): SafeStorage {
       } catch {
         // Out of reach, so nothing was ever written there.
       }
+    },
+
+    keys(prefix) {
+      const found = new Set(memory.keys());
+
+      try {
+        const store = window[name];
+        for (let index = 0; index < store.length; index += 1) {
+          const key = store.key(index);
+          if (key !== null) found.add(key);
+        }
+      } catch {
+        // Out of reach: only what is in memory.
+      }
+
+      return [...found].filter((key) => key.startsWith(prefix));
     }
   };
 }
 
-/** Kept on this device: the language, the theme, the guest key. */
+/** Kept on this device: the language, the theme, the guest key, tests in progress. */
 export const safeLocalStorage = createSafeStorage("localStorage");
 
 /** Kept for this tab only: the paper in progress, the last result, the admin's token. */

@@ -3,7 +3,7 @@ import type { ChangeEvent } from "react";
 import { useLanguage, type TranslationKey } from "../../lib/i18n";
 import { Avatar } from "./Avatar";
 import { preparePhoto, PhotoError, type PhotoProblem } from "./preparePhoto";
-import { errorText } from "./profileText";
+import { errorText, type Message } from "./profileText";
 import { useProfile } from "./ProfileContext";
 
 const PROBLEM_TEXT: Record<PhotoProblem, TranslationKey> = {
@@ -41,7 +41,7 @@ export function PhotoPanel({
 
   const [preview, setPreview] = useState<{ photo: Blob; address: string } | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<({ ok: boolean } & Message) | null>(null);
 
   const photoUrl = profile?.avatarUrl ?? null;
 
@@ -73,7 +73,7 @@ export function PhotoPanel({
       setPreview({ photo, address: URL.createObjectURL(photo) });
     } catch (cause) {
       const problem = cause instanceof PhotoError ? cause.problem : "unreadable";
-      setNotice({ ok: false, text: t(PROBLEM_TEXT[problem]) });
+      setNotice({ ok: false, text: (t) => t(PROBLEM_TEXT[problem]) });
     } finally {
       setBusy(null);
     }
@@ -88,10 +88,10 @@ export function PhotoPanel({
     try {
       await uploadPhoto(preview.photo);
       setPreview(null);
-      setNotice({ ok: true, text: t("profile.photoSaved") });
+      setNotice({ ok: true, text: (t) => t("profile.photoSaved") });
     } catch (cause) {
       // A sign-in that has ended is said at the top of the page (see noteSignInEnded).
-      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: errorText(cause, t) });
+      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: (t) => errorText(cause, t) });
     } finally {
       setBusy(null);
     }
@@ -103,9 +103,9 @@ export function PhotoPanel({
 
     try {
       await removePhoto();
-      setNotice({ ok: true, text: t("profile.photoRemoved") });
+      setNotice({ ok: true, text: (t) => t("profile.photoRemoved") });
     } catch (cause) {
-      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: errorText(cause, t) });
+      if (!noteSignInEnded(cause)) setNotice({ ok: false, text: (t) => errorText(cause, t) });
     } finally {
       setBusy(null);
     }
@@ -130,7 +130,7 @@ export function PhotoPanel({
 
       {notice && (
         <p className={notice.ok ? "success-banner" : "error-banner"} role={notice.ok ? "status" : "alert"}>
-          {notice.text}
+          {notice.text(t)}
         </p>
       )}
 

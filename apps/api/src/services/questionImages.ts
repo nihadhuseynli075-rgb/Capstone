@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { env } from "../lib/env";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
+import { withoutDetails } from "./pictureDetails";
 import { photoTypeOf } from "./profilePhotos";
 
 /**
@@ -51,10 +52,18 @@ export async function storeQuestionImage(upload: ImageUpload, folder?: string): 
     };
   }
 
+  // Only the picture is stored: a photo's file also says where it was taken,
+  // and anybody with the picture's address could read that (see pictureDetails).
+  const picture = withoutDetails(buffer, type.contentType);
+
+  if (!picture) {
+    return { status: 400, message: "That picture is damaged and cannot be read. Choose another one." };
+  }
+
   // Without Supabase there is no bucket: the picture is echoed back as a data
   // link so the flow can still be tried locally.
   if (!supabaseAdmin) {
-    return { imageUrl: `data:${type.contentType};base64,${upload.dataBase64}` };
+    return { imageUrl: `data:${type.contentType};base64,${picture.toString("base64")}` };
   }
 
   const name = `${randomUUID()}.${type.extension}`;
@@ -62,7 +71,7 @@ export async function storeQuestionImage(upload: ImageUpload, folder?: string): 
 
   const { error } = await supabaseAdmin.storage
     .from(env.questionImageBucket)
-    .upload(path, buffer, { contentType: type.contentType, upsert: false });
+    .upload(path, picture, { contentType: type.contentType, upsert: false });
 
   if (error) throw new Error(error.message);
 

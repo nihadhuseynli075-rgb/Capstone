@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReportReason } from "@grade9/shared";
 import { reportLimits, reportReasons } from "@grade9/shared";
 import { useLanguage, type TranslationKey } from "../../lib/i18n";
@@ -32,12 +32,22 @@ export function ReportQuestion({
   const [reason, setReason] = useState<ReportReason>("wrong-answer");
   const [details, setDetails] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent">(alreadyReported ? "sent" : "idle");
+  // Said when the API knows of a report this page does not.
+  const [wasReported, setWasReported] = useState(alreadyReported);
   const [error, setError] = useState<unknown>(null);
+  const done = useRef<HTMLParagraphElement>(null);
+  const sentHere = state === "sent" && open;
+
+  // The form that had the focus is gone once the report is sent, so the line
+  // in its place takes it, unless the student has gone on to something else.
+  useEffect(() => {
+    if (sentHere && (document.activeElement === null || document.activeElement === document.body)) done.current?.focus();
+  }, [sentHere]);
 
   if (state === "sent") {
     return (
-      <p className="report-done" role="status">
-        {alreadyReported ? t("report.already") : t("report.sent")}
+      <p className="report-done route-focus" role="status" ref={done} tabIndex={-1}>
+        {wasReported ? t("report.already") : t("report.sent")}
       </p>
     );
   }
@@ -64,6 +74,7 @@ export function ReportQuestion({
     } catch (cause) {
       // Reported already, from another tab: what was asked for has happened.
       if (cause instanceof ApiError && cause.code === "already-reported") {
+        setWasReported(true);
         setState("sent");
         return;
       }

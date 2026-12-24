@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { QuestionReport, ReportReason, ReportStatus } from "@grade9/shared";
 import { readableAnswer, subjectName } from "@grade9/shared";
 import { ApiError } from "../services/apiClient";
 import { fetchReports, setReportStatus, unpublishReportedTest } from "../services/adminApi";
 import { MathText } from "./MathText";
+import { PassageText } from "./PromptText";
+import { adminText } from "./adminText";
 
 /**
  * Reported questions (session of 18 Nov 2026): questions students reported as
@@ -31,13 +33,19 @@ const FILTERS: Array<{ id: ReportStatus | "all"; label: string }> = [
 ];
 
 export function AdminReports({
+  active,
+  signedIn,
   onSessionEnded,
   onEditQuestion,
   onOpenCount
 }: {
+  /** Whether its tab is the one shown. It is read once before that, for the tab's count. */
+  active: boolean;
+  /** False while the sign-in form is up. The reports are read again after it. */
+  signedIn: boolean;
   onSessionEnded: () => void;
-  /** Opens a bank question in the form, when the list has it. False when it does not. */
-  onEditQuestion: (questionId: string) => boolean;
+  /** Opens a bank question in the form. False when it is no longer in the bank. */
+  onEditQuestion: (questionId: string) => Promise<boolean>;
   /** Tells the page how many are open, for the tab's count. */
   onOpenCount: (count: number) => void;
 }) {
@@ -55,45 +63,100 @@ export function AdminReports({
     [onSessionEnded]
   );
 
+  // A press refused because the session had ended. Kept apart from the error,
+  // which reading the reports again after the sign-in takes away.
+  const [notDone, setNotDone] = useState(false);
+
+  /** For a press, as opposed to a reading: it is not made again by itself, so the page says so. */
+  function failPress(cause: unknown) {
+    if (cause instanceof ApiError && cause.status === 401) setNotDone(true);
+    fail(cause);
+  }
+
+  // Each reading is numbered and only the newest is shown: on a slow line the
+  // answer for the filter chosen before could land last, under the new one.
+  const request = useRef(0);
+  const loadedOnce = useRef(false);
+
   const load = useCallback(async () => {
+    request.current += 1;
+    const thisRequest = request.current;
     setError(null);
     try {
       const { reports: found } = await fetchReports(filter);
+      if (thisRequest !== request.current) return;
+      loadedOnce.current = true;
       setReports(found);
       if (filter === "open") onOpenCount(found.length);
     } catch (cause) {
-      fail(cause);
+      if (thisRequest === request.current) fail(cause);
     }
   }, [filter, fail, onOpenCount]);
 
   useEffect(() => {
-    setReports(null);
-    void load();
-  }, [load]);
+    if (signedIn && (active || !loadedOnce.current)) void load();
+  }, [load, signedIn, active]);
 
-  async function close(report: QuestionReport, status: ReportStatus) {
+  // What the last press said does not apply when the tab is opened again.
+  useEffect(() => {
+    if (active) return;
+    setNotice(null);
+    setNotDone(false);
+  }, [active]);
+
+  // After a press, with the filter chosen by then rather than the one the
+  // button was pressed under. The tab's count is of the open ones, so under
+  // any other filter it is asked for on its own.
+  const reload = useRef(load);
+  reload.current = async () => {
+    if (filter !== "open") {
+      fetchReports("open").then(
+        ({ reports: open }) => onOpenCount(open.length),
+        () => undefined
+      );
+    }
+    await load();
+  };
+
+  function startPress(report: QuestionReport) {
     setBusy(report.id);
     setNotice(null);
+    setNotDone(false);
+  }
+
+  async function edit(report: QuestionReport) {
+    startPress(report);
+    setError(null);
+    try {
+      if (!(await onEditQuestion(report.questionId as string))) setError(adminText.reportQuestionGone);
+    } catch (cause) {
+      failPress(cause);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function close(report: QuestionReport, status: ReportStatus) {
+    startPress(report);
     try {
       await setReportStatus(report.id, status);
       setNotice(status === "open" ? "Opened again." : status === "resolved" ? "Marked as fixed." : "Marked as nothing wrong.");
-      await load();
+      await reload.current();
     } catch (cause) {
-      fail(cause);
+      failPress(cause);
     } finally {
       setBusy(null);
     }
   }
 
   async function unpublish(report: QuestionReport) {
-    setBusy(report.id);
-    setNotice(null);
+    startPress(report);
     try {
       const { studentTest } = await unpublishReportedTest(report.id);
       setNotice(`"${studentTest.title}" is back to its maker's friends only.`);
-      await load();
+      await reload.current();
     } catch (cause) {
-      fail(cause);
+      failPress(cause);
     } finally {
       setBusy(null);
     }
@@ -115,13 +178,23 @@ export function AdminReports({
             type="button"
             className={`chip${filter === option.id ? " selected" : ""}`}
             aria-pressed={filter === option.id}
-            onClick={() => setFilter(option.id)}
+            onClick={() => {
+              if (option.id === filter) return;
+              setReports(null);
+              setNotDone(false);
+              setFilter(option.id);
+            }}
           >
             {option.label}
           </button>
         ))}
       </div>
 
+      {notDone && (
+        <p className="error-banner" role="alert">
+          {adminText.notDone}
+        </p>
+      )}
       {error && (
         <p className="error-banner" role="alert">
           {error}
@@ -158,22 +231,33 @@ export function AdminReports({
                 <time dateTime={report.createdAt}>{new Date(report.createdAt).toLocaleString("en-GB")}</time>
               </div>
 
+              {report.passage && (
+                <details className="review-passage">
+                  <summary>Reading text: {report.passage.title}</summary>
+                  <div className="review-passage-body">
+                    <PassageText body={report.passage.body} />
+                  </div>
+                </details>
+              )}
               <p className="admin-report-prompt">
-                <MathText text={report.prompt} />
+                <MathText text={report.prompt} subjectId={report.subjectId} />
               </p>
-              {report.imageUrl && <img className="question-image" src={report.imageUrl} alt="The question's picture" />}
+              {report.imageUrl && <img className="question-image" src={report.imageUrl} alt="The question's picture" loading="lazy" />}
               {report.options.length > 0 && (
                 <ol className="admin-report-options" type="A">
                   {report.options.map((option, index) => (
                     <li key={index}>
-                      <MathText text={option} />
+                      <MathText text={option} subjectId={report.subjectId} />
                     </li>
                   ))}
                 </ol>
               )}
               <p>
                 <strong>Answer key: </strong>
-                <MathText text={readableAnswer(report.options.length ? "multiple-select" : "short-answer", report.correctAnswer)} />
+                <MathText
+                  text={readableAnswer(report.options.length ? "multiple-select" : "short-answer", report.correctAnswer)}
+                  subjectId={report.subjectId}
+                />
               </p>
               {report.details && (
                 <p className="admin-report-details">
@@ -188,11 +272,7 @@ export function AdminReports({
                     type="button"
                     className="ghost-button"
                     disabled={busy !== null}
-                    onClick={() => {
-                      if (!onEditQuestion(report.questionId as string)) {
-                        setNotice("That question is not in the loaded list. Find it under All questions.");
-                      }
-                    }}
+                    onClick={() => void edit(report)}
                   >
                     Edit the question
                   </button>

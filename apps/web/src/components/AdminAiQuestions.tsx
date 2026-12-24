@@ -13,6 +13,7 @@ import {
 import { writeQuestionsWithAi } from "../services/adminApi";
 import { ApiError } from "../services/apiClient";
 import { MathText } from "./MathText";
+import { adminText } from "./adminText";
 
 const levels: Difficulty[] = ["easy", "medium", "hard"];
 
@@ -70,8 +71,10 @@ export function AdminAiQuestions({
       const saved = `${questions.length} question${questions.length === 1 ? "" : "s"} saved as drafts.`;
       setNotice(dropped > 0 ? `${saved} ${dropped} left out: not valid, or already in the bank.` : saved);
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) onSessionEnded();
-      else setError(cause instanceof Error ? cause.message : "Something went wrong.");
+      if (cause instanceof ApiError && cause.status === 401) {
+        setError(adminText.notDone);
+        onSessionEnded();
+      } else setError(cause instanceof Error ? cause.message : "Something went wrong.");
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -236,9 +239,7 @@ export function AdminAiQuestions({
                 </p>
               )}
               {question.status !== "ready" && question.source === aiQuestionSource.unconfirmed && (
-                <p className="warning-banner">
-                  Solving it again without the answer did not come to the same result. Check this one with extra care.
-                </p>
+                <p className="warning-banner">{adminText.aiUnconfirmed}</p>
               )}
               <div className="admin-report-actions">
                 <button type="button" className="primary-button" onClick={() => onEdit(question)}>

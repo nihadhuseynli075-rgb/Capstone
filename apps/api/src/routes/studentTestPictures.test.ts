@@ -249,3 +249,150 @@ describe("a student's picture for a question of their test", () => {
     assert.equal(await present(others), true, "another student's picture was deleted");
   });
 });
+
+describe("a photo's details", () => {
+  test("are not in the file that is stored (R1223-Nihad-S01)", async () => {
+    const student = await newStudent();
+    // A PNG with a text note, put in after its header. The note's check sum is not looked at.
+    const note = Buffer.from("Comment\0taken at a secret place", "latin1");
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(note.length);
+    const noted = Buffer.concat([PNG.subarray(0, 33), length, Buffer.from("tEXt"), note, Buffer.alloc(4), PNG.subarray(33)]);
+
+    const sent = await call(student, "POST", "/api/student-tests/image", {
+      fileName: "photo.png",
+      contentType: "image/png",
+      dataBase64: noted.toString("base64")
+    });
+
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const kept = Buffer.from(await (await fetch(sent.body.imageUrl as string)).arrayBuffer());
+    assert.deepEqual(kept, PNG);
+  });
+});
+
+describe("saving a test twice, or from two places", () => {
+  const titles = async (student: Student) =>
+    ((await call(student, "GET", "/api/student-tests/mine")).body.tests as Array<{ title: string }>).map((test) => test.title);
+
+  test("a new test sent again under the same id is one test, with what was sent last (R1223-Nihad-P15)", async () => {
+    const student = await newStudent();
+    const id = randomUUID();
+
+    const first = await call(student, "POST", "/api/student-tests", { ...draft("Once", [question("One?", null)]), id });
+    const again = await call(student, "POST", "/api/student-tests", { ...draft("Once more", [question("One?", null)]), id });
+
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal(first.body.test.id, id);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.deepEqual(await titles(student), ["Once more"]);
+  });
+
+  test("two at the same moment are one test as well", async () => {
+    const student = await newStudent();
+    const body = { ...draft("Same moment", [question("One?", null)]), id: randomUUID() };
+    const sent = await Promise.all([1, 2, 3].map(() => call(student, "POST", "/api/student-tests", body)));
+    assert.ok(sent.every(({ status }) => status === 200 || status === 201), JSON.stringify(sent.map(({ status }) => status)));
+    assert.deepEqual(await titles(student), ["Same moment"]);
+  });
+
+  test("an id that is somebody else's test changes nothing", async () => {
+    const owner = await newStudent();
+    const other = await newStudent();
+    const id = await save(owner, "Mine", [question("One?", null)]);
+
+    const sent = await call(other, "POST", "/api/student-tests", { ...draft("Taken over", [question("Two?", null)]), id });
+
+    assert.equal(sent.status, 404);
+    assert.deepEqual(await titles(owner), ["Mine"]);
+    assert.deepEqual(await titles(other), []);
+  });
+
+  test("an older copy does not save over a newer one until it is told to (R1223-Nihad-D10)", async () => {
+    const student = await newStudent();
+    const id = await save(student, "First", [question("One?", null)]);
+    const opened = ((await call(student, "GET", "/api/student-tests/mine")).body.tests as Array<{ updatedAt: string }>)[0].updatedAt;
+    const picture = await upload(student);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const route = `/api/student-tests/${id}`;
+
+    const phone = await call(student, "PUT", route, { ...draft("Phone", [question("One?", picture)]), updatedAt: opened });
+    const laptop = await call(student, "PUT", route, { ...draft("Laptop", [question("One?", null)]), updatedAt: opened });
+
+    assert.equal(phone.status, 200, JSON.stringify(phone.body));
+    assert.equal(laptop.status, 409);
+    assert.equal(laptop.body.code, "changed");
+    assert.deepEqual(await titles(student), ["Phone"]);
+    assert.equal(await present(picture), true, "the newer version's picture was deleted");
+
+    // The phone's own save sent again, because its answer was lost, is not somebody else's change.
+    const resent = await call(student, "PUT", route, { ...draft("Phone", [question("One?", picture)]), updatedAt: opened });
+    assert.equal(resent.status, 200, JSON.stringify(resent.body));
+
+    const anyway = await call(student, "PUT", route, draft("Laptop", [question("One?", null)]));
+    assert.equal(anyway.status, 200);
+    assert.deepEqual(await titles(student), ["Laptop"]);
+  });
+
+  test("a test that was deleted meanwhile is answered as gone, not as changed", async () => {
+    const student = await newStudent();
+    const id = await save(student, "Short-lived", [question("One?", null)]);
+    await call(student, "DELETE", `/api/student-tests/${id}`);
+    const sent = await call(student, "PUT", `/api/student-tests/${id}`, { ...draft("Late", [question("One?", null)]), updatedAt: new Date().toISOString() });
+    assert.equal(sent.status, 404);
+    assert.equal(sent.body.code, "gone");
+  });
+});
+
+describe("lists of tests", () => {
+  test("Everyone's tests goes on after the first fifty, and counts only questions still in the bank", async () => {
+    const { createQuestions, deleteQuestion } = await import("../repositories/questionRepository");
+    const picked = await createQuestions(
+      ["Kept?", "Deleted?"].map((prompt) => ({
+        subjectId: "math",
+        topicId: "algebra",
+        difficulty: "easy" as const,
+        type: "multiple-choice" as const,
+        prompt,
+        options: ["a", "b"],
+        correctAnswer: "a",
+        marks: 1,
+        explanation: "",
+        imageUrl: null,
+        paperYear: null,
+        source: null,
+        translations: {},
+        passageId: null,
+        passageOrder: null
+      })) as unknown as Parameters<typeof createQuestions>[0]
+    );
+    const makers = [await newStudent(), await newStudent()];
+    const publish = (student: Student, title: string, items: unknown[]) =>
+      call(student, "POST", "/api/student-tests", { ...draft(title, items), visibility: "public" });
+    const oldest = await publish(makers[0], "Oldest", [question("Own?", null), ...picked.map(({ id }) => ({ kind: "bank", questionId: id }))]);
+    assert.equal(oldest.status, 201, JSON.stringify(oldest.body));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    for (let index = 0; index < 52; index += 1) await publish(makers[index % 2], `Test ${index}`, [question("Own?", null)]);
+    await deleteQuestion(picked[1].id);
+
+    const first = await call(makers[1], "GET", "/api/student-tests/community");
+    const second = await call(makers[1], "GET", `/api/student-tests/community?from=${first.body.next}`);
+
+    assert.equal(first.body.tests.length, 50);
+    assert.equal(first.body.next, 50);
+    assert.equal(second.body.tests.length, 3);
+    assert.equal(second.body.next, null);
+    const last = second.body.tests.at(-1);
+    assert.equal(last.title, "Oldest");
+    assert.equal(last.questionCount, 2);
+    assert.equal("items" in last, false);
+  });
+
+  test("the question bank says how many questions there are beyond the ones shown", async () => {
+    const student = await newStudent();
+    const found = await call(student, "GET", "/api/student-tests/bank?subject=math&language=ru&search=kept");
+    assert.equal(found.status, 200);
+    assert.equal(found.body.total, 1);
+    assert.equal(found.body.questions.length, 1);
+  });
+});

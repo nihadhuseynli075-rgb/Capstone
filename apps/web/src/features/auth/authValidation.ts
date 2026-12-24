@@ -6,7 +6,7 @@
  * actual guard.
  */
 
-import { cleanName, isReadableName, profileLimits } from "@grade9/shared";
+import { cleanName, isReadableName, isReservedName, profileLimits } from "@grade9/shared";
 
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -17,7 +17,7 @@ export const MIN_PASSWORD_LENGTH = 8;
  * a problem.
  */
 
-export type NameProblem = "empty" | "too-short" | "too-long";
+export type NameProblem = "empty" | "too-short" | "too-long" | "reserved";
 export type EmailProblem = "empty" | "invalid";
 export type PasswordProblem = "empty" | "too-short" | "needs-letter-and-number";
 
@@ -31,6 +31,7 @@ export function nameProblem(value: string): NameProblem | null {
   if (!isReadableName(cleaned)) return "empty";
   if (cleaned.length < profileLimits.nameMin) return "too-short";
   if (cleaned.length > profileLimits.nameMax) return "too-long";
+  if (isReservedName(cleaned)) return "reserved";
   return null;
 }
 

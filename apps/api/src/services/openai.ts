@@ -1,4 +1,5 @@
 import { env } from "../lib/env";
+import { parseModelJson } from "./aiJson";
 
 /**
  * The one place the API talks to OpenAI (ChatGPT), chosen with Nihad on
@@ -137,12 +138,10 @@ export function createOpenAiClient({ apiKey, baseUrl, model, retryDelayMs = 800 
         .filter((part) => part.type === "output_text" && typeof part.text === "string")
         .map((part) => part.text)
         .join("");
-      let value: unknown;
-      try {
-        value = JSON.parse(text);
-      } catch {
-        throw new OpenAiError("unreadable", "The reply was not the JSON asked for.");
-      }
+      // Mended as Gemini's is: "\frac" written with one backslash parses as a
+      // form feed and "rac" (see aiJson.ts).
+      const value = parseModelJson(text);
+      if (value === undefined) throw new OpenAiError("unreadable", "The reply was not the JSON asked for.");
       return {
         value,
         model: reply.model ?? model,
@@ -188,6 +187,6 @@ export function strictObject(properties: Record<string, unknown>): Record<string
  * would read as ours.
  */
 export function fenced(tag: string, text: string): string {
-  const safe = text.replace(new RegExp(`<(/?)\\s*${tag}\\s*>`, "gi"), "‹$1" + tag + "›");
+  const safe = text.replace(new RegExp(`<\\s*(/?)\\s*${tag}\\b[^>]*>`, "gi"), "‹$1" + tag + "›");
   return `<${tag}>\n${safe}\n</${tag}>`;
 }

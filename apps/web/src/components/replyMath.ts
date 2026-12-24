@@ -1,4 +1,5 @@
 import katex from "katex";
+import { behindFormula, trustBehind } from "./behindFormula";
 
 /**
  * The maths in an "Explain with AI" reply (R1214-Nihad-01, 14 Dec 2026).
@@ -32,7 +33,7 @@ export type ReplyPiece =
   | { kind: "text"; text: string }
   | {
       kind: "math";
-      /** The formula as written, marks included. */
+      /** The formula as written, marks included, and any punctuation set with it. */
       source: string;
       /** What KaTeX was given: the text between the marks. */
       tex: string;
@@ -210,6 +211,8 @@ const ALLOWED_COMMANDS = new Set([
   ..."to gets rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow longrightarrow".split(" "),
   ..."Longrightarrow longleftarrow Longleftarrow longleftrightarrow Longleftrightarrow implies impliedby".split(" "),
   ..."iff mapsto uparrow downarrow rightleftharpoons xrightarrow xleftarrow".split(" "),
+  // A tick, and a line through what is cancelled, which stays readable.
+  ..."checkmark cancel bcancel xcancel".split(" "),
   ..."langle rangle lfloor rfloor lceil rceil lvert rvert lVert rVert vert Vert lbrace rbrace".split(" "),
   // Large operators.
   ..."sum prod int oint lim max min sup inf mod bmod pmod".split(" ")
@@ -436,8 +439,10 @@ const ERROR_COLOR = "#cc0000";
  * ("\text{əlverişli hallar}"); outside words such a letter never gets this
  * far (hasForeignLetter). Any message this does not recognise is an error,
  * so a change in KaTeX's wording can only leave more formulas as written.
+ * The class of behindFormula.ts is no LaTeX either.
  */
 function strict(code: string, message: string, token?: { text: string }): "ignore" | "error" {
+  if (code === "htmlExtension") return "ignore";
   if (code === "unknownSymbol" && token && /^\p{L}$/u.test(token.text)) return "ignore";
   if (code === "symbolNotInFont" && /^No character metrics for '\p{L}' in style '[^']*' and mode 'text'$/u.test(message)) {
     return "ignore";
@@ -451,13 +456,14 @@ function strict(code: string, message: string, token?: { text: string }): "ignor
  * the commands, cut arguments, comments, hidden signs, line breaks, prose and
  * words refused above. Links and pictures are off, sizes and macro expansion
  * are capped, and no allowed environment grows beyond what is written;
- * `trust: false` keeps HTML of KaTeX's own making only. No allowed command
+ * `trust` allows no HTML but the one class of behindFormula.ts, which a reply
+ * cannot name itself, being no allowed command. No allowed command
  * sets a colour or a background, in the drawing or in the copy for screen
  * readers; should a KaTeX release make one do so, the formula is refused all
  * the same, since a colour can make a character vanish on one of the two
  * themes.
  */
-function typeset(tex: string, display: boolean): string | null {
+function typeset(tex: string, display: boolean, after = ""): string | null {
   if (
     usesOtherCommands(tex) ||
     CUT_ARGUMENT.test(tex) ||
@@ -476,11 +482,11 @@ function typeset(tex: string, display: boolean): string | null {
     // maths: "2,5" is a decimal in Russian and Azerbaijani and "1,000" a
     // thousand in English, where TeX's comma would leave "2, 5" and "1, 000".
     // Only the spacing changes; every character is as written.
-    html = katex.renderToString(tex.replace(/([0-9]),(?=[0-9])/g, "$1{,}"), {
+    html = katex.renderToString(tex.replace(/([0-9]),(?=[0-9])/g, "$1{,}") + behindFormula(after), {
       displayMode: display,
       throwOnError: true,
       strict,
-      trust: false,
+      trust: trustBehind,
       output: "htmlAndMathml",
       errorColor: ERROR_COLOR,
       maxSize: 5,
@@ -565,19 +571,54 @@ const FORMULA = "\uE000";
 /** `**bold**`, and never a power ("2**3 = 8"): no letter, digit, bracket or formula before it, no letter or digit after it. */
 const BOLD = /(^|[^\p{L}\p{N}*)\]\uE000])\*\*([^\s*](?:.*?[^\s*])??)\*\*(?![\p{L}\p{N}*])/gu;
 
+/** `*italic*`, by the same rules, and never a times sign before a bracket or a formula ("(a+b)*(c)*(d)"). */
+const ITALIC = /(^|[^\p{L}\p{N}*)\]\uE000])\*([^\s*](?:[^*]*[^\s*])?)\*(?![\p{L}\p{N}*([\uE000])/gu;
+
+/**
+ * The formulas of a line with the punctuation behind each set in its last box,
+ * as MathText sets it: a browser may break a line between the two otherwise.
+ */
+function withPunctuation(pieces: ReplyPiece[]): ReplyPiece[] {
+  const out: ReplyPiece[] = [];
+  for (const piece of pieces) {
+    const formula = out[out.length - 1];
+    if (piece.kind === "text" && formula?.kind === "math" && !formula.display) {
+      const after = punctuationAt(piece.text);
+      const html = after && typeset(formula.tex, false, after);
+      if (html) {
+        out[out.length - 1] = { ...formula, source: formula.source + after, html };
+        if (piece.text.length > after.length) out.push({ kind: "text", text: piece.text.slice(after.length) });
+        continue;
+      }
+    }
+    out.push(piece);
+  }
+  return out;
+}
+
+/** Every closing bracket behind a formula, and signs unless a word or number starts there. */
+const punctuationAt = (text: string) => /^(?:[.,;:!?]*[)\]])*(?:[.,;:!?]+(?![.,;:!?\p{L}\p{N}]))?/u.exec(text)?.[0] ?? "";
+
 /**
  * A paragraph without the Markdown a model writes although it is asked not to:
- * bold marks, the # of a heading and the ``` lines round code. MathText reads
+ * bold and italic marks, the # of a heading and the ``` lines round code. MathText reads
  * each * as a times sign, so "**4**" was shown as "· · 4 · ·" (R1222-Nihad-01).
  * Done after the formulas are found, so it cannot change which they are.
  */
 export function withoutMarkdown(pieces: ReplyPiece[]): ReplyPiece[] {
   const formulas = pieces.filter((piece) => piece.kind === "math");
-  return pieces
+  const plain = pieces
     .map((piece) => (piece.kind === "math" ? FORMULA : piece.text.split(FORMULA).join("")))
     .join("")
     .replace(/^\s*(#{1,6}\s+|```\w*\s*$)/, "")
     .replace(BOLD, "$1$2")
+    .replace(ITALIC, (typed: string, before: string, words: string, at: number, line: string) =>
+      // Between two numbers they are times signs all the same: "2 *3* 4".
+      /[\p{N})\]]\s*$/u.test(line.slice(0, at + before.length)) && /^\s*[\p{N}(]/u.test(line.slice(at + typed.length))
+        ? typed
+        : before + words
+    )
     .split(/(\uE000)/)
     .flatMap((part): ReplyPiece[] => (part === FORMULA ? formulas.splice(0, 1) : part ? [{ kind: "text", text: part }] : []));
+  return withPunctuation(plain);
 }

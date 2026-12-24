@@ -81,6 +81,12 @@ function column(type, options = {}) {
   return { type, notNull: false, default: undefined, ...options };
 }
 
+/** What 0022's two columns hold for a test's questions. */
+const countsOf = (items) =>
+  Array.isArray(items)
+    ? { question_count: items.length, bank_question_ids: items.flatMap((item) => (item.questionId ? [item.questionId] : [])) }
+    : {};
+
 const oneOf = (values) => (value) => values.includes(value);
 
 // ---------------------------------------------------------------------------
@@ -195,8 +201,7 @@ const SCHEMA = {
       created_at: column("timestamptz", { notNull: true, default: nowIso }),
       updated_at: column("timestamptz", { notNull: true, default: nowIso }),
       marks: column("int", { notNull: true, default: () => 1 }),
-      // 0008. external_ref is unique there; nothing in the API writes it, so
-      // the stand-in does not enforce that.
+      // 0008. external_ref is unique (see below).
       status: column("text", { notNull: true, default: () => "ready" }),
       external_ref: column("text"),
       subtopic: column("text"),
@@ -225,6 +230,7 @@ const SCHEMA = {
               (Array.isArray(row.options) && row.options.length >= 2 && row.options.includes(row.correct_answer))))
       ]
     ],
+    unique: [["questions_external_ref_key", ["external_ref"]]],
     // The set_updated_at trigger from 0001.
     beforeUpdate: (row) => ({ ...row, updated_at: nowIso() })
   },
@@ -326,6 +332,7 @@ const SCHEMA = {
     unique: [["friendships_user_id_friend_id_key", ["user_id", "friend_id"]]]
   },
   // 0020. Tests students made: their own questions and bank picks, as one list.
+  // The last two columns are 0022's, which Postgres works out from the list.
   student_tests: {
     columns: {
       id: column("uuid", { notNull: true, default: () => randomUUID() }),
@@ -337,7 +344,9 @@ const SCHEMA = {
       time_limit_minutes: column("int"),
       items: column("jsonb", { notNull: true, default: () => [] }),
       created_at: column("timestamptz", { notNull: true, default: nowIso }),
-      updated_at: column("timestamptz", { notNull: true, default: nowIso })
+      updated_at: column("timestamptz", { notNull: true, default: nowIso }),
+      question_count: column("int"),
+      bank_question_ids: column("jsonb")
     },
     checks: [
       ["student_tests_title_check", (row) => String(row.title).trim() !== "" && String(row.title).length <= 120],
@@ -349,7 +358,8 @@ const SCHEMA = {
       ],
       ["student_tests_items_check", (row) => Array.isArray(row.items)]
     ],
-    beforeUpdate: (row) => ({ ...row, updated_at: nowIso() })
+    beforeInsert: (row) => ({ ...row, ...countsOf(row.items) }),
+    beforeUpdate: (row) => ({ ...row, ...countsOf(row.items), updated_at: nowIso() })
   },
   // 0020. Questions students reported, with a copy of the question as served.
   question_reports: {
@@ -1168,11 +1178,15 @@ function createAuth(db) {
     userUpdated(user, user.email);
   }
 
+  /** Tokens of deleted accounts. Their signature still holds, so GoTrue names the missing account instead. */
+  const orphanTokens = new Set();
+
   /**
    * profiles.id references auth.users on delete cascade, and the rest hangs off
    * the profile. age_decisions references auth.users directly (0019).
    */
   function deleteUser(userId) {
+    for (const [token, entry] of accessTokens) if (entry.userId === userId) orphanTokens.add(token);
     users.delete(userId);
     endSessions((entry) => entry.userId === userId);
     db.remove("profiles", new URLSearchParams({ id: `eq.${userId}` }));
@@ -1390,7 +1404,17 @@ function createAuth(db) {
    * and opening it says so.
    */
   function signUpUnconfirmed({ email, password, metadata, redirectTo, challenge, baseUrl }) {
-    const user = createUser({ email, password, metadata, confirmed: false });
+    // An address that has a confirmed account already is answered like a new
+    // one, with a made-up user who has no way in (identities is empty), and is
+    // sent nothing: GoTrue does not say which addresses have accounts. One
+    // still waiting for its link is sent a new one.
+    const address = String(email ?? "").trim().toLowerCase();
+    const taken = [...users.values()].find((item) => item.email === address);
+    if (taken?.confirmedAt) {
+      return { ...taken, id: randomUUID(), metadata: { ...metadata }, appData: {}, identities: [], confirmedAt: null, confirmationSentAt: nowIso() };
+    }
+
+    const user = taken ?? createUser({ email, password, metadata, confirmed: false });
     user.confirmationSentAt = nowIso();
 
     const token = randomUUID();
@@ -1445,6 +1469,7 @@ function createAuth(db) {
     issueSession,
     createUser,
     userForToken,
+    isOrphanToken: (token) => orphanTokens.has(token),
     userUpdated,
     updateMetadata,
     updateAppMetadata,
@@ -1747,6 +1772,9 @@ export async function startStandin({ port = 54399, host = "127.0.0.1" } = {}) {
 
     if (route === "user") {
       const user = auth.userForToken(bearer(request));
+      if (!user && auth.isOrphanToken(bearer(request))) {
+        return sendAuthError(response, 403, "user_not_found", "User from sub claim in JWT does not exist");
+      }
       if (!user) {
         return sendAuthError(response, 403, "bad_jwt", "invalid JWT: unable to parse or verify signature, token is expired or its session has ended");
       }
@@ -2351,6 +2379,11 @@ export async function startStandin({ port = 54399, host = "127.0.0.1" } = {}) {
     try {
       if (parts[0] === "rest" && parts[1] === "v1" && parts.length === 3) {
         return await handleRest(request, response, url, decodeURIComponent(parts[2]));
+      }
+      // No database function is modelled: answered as by a project without it,
+      // where the API saves a hand-in in its own steps (0022).
+      if (parts[0] === "rest" && parts[1] === "v1" && parts[2] === "rpc" && parts.length === 4) {
+        throw new PgError(404, "PGRST202", `Could not find the function public.${parts[3]} in the schema cache`);
       }
       if (parts[0] === "auth" && parts[1] === "v1" && parts.length === 3) {
         return await handleAuth(request, response, url, parts[2]);

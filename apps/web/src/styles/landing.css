@@ -186,10 +186,16 @@
 .landing-right .ascent {
   --ascent-peak: #0a70ad;
   --ascent-foot: #0c5a8a;
-  --ascent-back: color-mix(in srgb, #45aeeb 26%, var(--hero));
+  --ascent-back: #194f72;
   --ascent-flag: var(--summit);
   --ascent-camp: #45aeeb;
   flex: 1;
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .landing-right .ascent {
+    --ascent-back: color-mix(in srgb, #45aeeb 26%, var(--hero));
+  }
 }
 
 /* One 18px gap between every step, the stop still to come included. A step
@@ -544,9 +550,6 @@
     display: none;
   }
 
-  .landing-controls .language-select {
-    max-width: 120px;
-  }
 
   /*
    * Two rows on a phone: the mark with the language and the theme, then Sign
@@ -584,5 +587,12 @@
   .landing-start {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+/* Only the narrowest phones need the language box cut short to keep one row. */
+@media (max-width: 340px) {
+  .landing-controls .language-select {
+    max-width: 120px;
   }
 }

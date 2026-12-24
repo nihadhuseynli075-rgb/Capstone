@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Field, focusFirstError } from "../auth/AuthLayout";
 import { useLanguage } from "../../lib/i18n";
-import { errorText } from "./profileText";
+import { errorText, type Message } from "./profileText";
 import { useProfile } from "./ProfileContext";
 
 /**
@@ -14,19 +14,17 @@ import { useProfile } from "./ProfileContext";
  */
 export function DeleteAccountPanel({
   email,
-  editable,
-  onDeleted
+  editable
 }: {
   email: string;
   editable: boolean;
-  onDeleted: () => void;
 }) {
   const { t } = useLanguage();
   const { deleteAccount, noteSignInEnded } = useProfile();
 
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const matches = typed.trim().toLowerCase() === email.toLowerCase();
@@ -41,7 +39,7 @@ export function DeleteAccountPanel({
     event.preventDefault();
 
     if (!matches) {
-      setError(t("profile.deleteMismatch"));
+      setError({ text: (t) => t("profile.deleteMismatch") });
       focusFirstError("delete-confirm");
       return;
     }
@@ -50,14 +48,14 @@ export function DeleteAccountPanel({
     setDeleting(true);
 
     try {
+      // The profile page then says that it is gone (see accountDeleted).
       await deleteAccount(typed);
-      onDeleted();
     } catch (cause) {
       setDeleting(false);
       // A sign-in that has ended is said at the top of the page (see noteSignInEnded).
       if (noteSignInEnded(cause)) return;
 
-      setError(errorText(cause, t));
+      setError({ text: (t) => errorText(cause, t) });
       focusFirstError("delete-confirm");
     }
   }
@@ -83,7 +81,7 @@ export function DeleteAccountPanel({
             inputMode="email"
             placeholder={email}
             value={typed}
-            error={error}
+            error={error?.text(t)}
             disabled={deleting}
             autoFocus
             onChange={(event) => {

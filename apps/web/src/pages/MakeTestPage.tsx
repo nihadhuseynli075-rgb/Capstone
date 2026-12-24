@@ -8,18 +8,25 @@ import type {
   StudentTestItem,
   TestVisibility
 } from "@grade9/shared";
-import { encodeAnswerSet, repeatedOption, studentTestLimits } from "@grade9/shared";
+import { encodeAnswerSet, repeatedOption, studentTestLimits, studentTestTextLength } from "@grade9/shared";
 import { navigate, setLeaveGuard, useRouteParam } from "../app/router";
 import { MathText } from "../components/MathText";
+import { PromptText } from "../components/PromptText";
 import { useAuth } from "../features/auth/AuthContext";
-import { signInRoute } from "../features/auth/returnPath";
+import { currentRoute, signInRoute } from "../features/auth/returnPath";
 import { fill } from "../features/friends/fill";
+import { PhotoError } from "../features/profile/preparePhoto";
+import { needsSignInAgain } from "../features/profile/profileText";
+import { picksAgain, type Picks } from "../features/studentTests/bankPicks";
 import { StudentTestErrorBanner } from "../features/studentTests/StudentTestLists";
-import { useLanguage, type TranslationKey } from "../lib/i18n";
+import { findTestDraft, forgetTestDraft, keepTestDraft } from "../features/studentTests/testDraft";
+import { useLanguage, type Language, type TranslationKey } from "../lib/i18n";
 import { difficultyLabel, subjectLabel, topicLabel } from "../lib/testText";
-import { fetchBankForPicking, fetchMyTests, saveStudentTest, uploadTestPicture } from "../services/studentTestsApi";
+import { questionLang } from "../lib/textLang";
+import { fetchBankForPicking, fetchMyTests, saveStudentTest, uploadTestPicture, type BankPage } from "../services/studentTestsApi";
 import { ApiError } from "../services/apiClient";
 import { fetchCatalog, type CatalogSubject } from "../services/testsApi";
+import { useNumberBox } from "./TestBuilderPage";
 import "../styles/friends.css";
 
 /**
@@ -54,6 +61,18 @@ type EditorItem = { key: string; kind: "own"; own: OwnDraft } | { key: string; k
 let nextKey = 0;
 const newKey = () => `item-${(nextKey += 1)}`;
 
+/** What the page holds of a test, as it is compared with the one that was opened, and kept over a sign-in. */
+interface FormState {
+  title: string;
+  subjectId: string;
+  difficulty: Difficulty;
+  visibility: TestVisibility;
+  timed: boolean;
+  minutes: number;
+  /** A question of the student's own, or the id of a bank question. */
+  items: Array<OwnDraft | string>;
+}
+
 function blankOwn(): OwnDraft {
   return { type: "multiple-choice", prompt: "", options: ["", "", "", ""], right: [], shortAnswer: "", explanation: "", imageUrl: null };
 }
@@ -82,6 +101,14 @@ function fromOwn(question: OwnQuestion): OwnDraft {
   };
 }
 
+/** Whether anything has been written in a question yet. */
+function hasWork(draft: OwnDraft): boolean {
+  return (
+    [draft.prompt, draft.shortAnswer, draft.explanation, ...draft.options].some((text) => text.trim() !== "") ||
+    draft.imageUrl !== null
+  );
+}
+
 /** The question as it is saved. */
 function toOwn(draft: OwnDraft): OwnQuestion {
   const options = draft.type === "short-answer" ? [] : draft.options.map((option) => option.trim()).filter(Boolean);
@@ -105,9 +132,16 @@ function toOwn(draft: OwnDraft): OwnQuestion {
   };
 }
 
-/** What is wrong with one own question, in the site language, or null. Mirrors ownQuestionProblem in the API. */
-function ownProblem(draft: OwnDraft, number: number, t: (key: TranslationKey) => string): string | null {
-  const say = (key: TranslationKey) => fill(t(key), { n: String(number) });
+/** What is wrong with the test. Worded when it is shown, so a change of language rewords it too. */
+interface Problem {
+  key: TranslationKey;
+  /** The question it is about, by its number on the page. */
+  number?: number;
+}
+
+/** What is wrong with one own question, or null. Mirrors ownQuestionProblem in the API. */
+function ownProblem(draft: OwnDraft, number: number): Problem | null {
+  const say = (key: TranslationKey): Problem => ({ key, number });
   if (!draft.prompt.trim()) return say("maker.check.prompt");
   if (draft.type === "short-answer") return draft.shortAnswer.trim() ? null : say("maker.check.answer");
 
@@ -119,12 +153,23 @@ function ownProblem(draft: OwnDraft, number: number, t: (key: TranslationKey) =>
   return null;
 }
 
+/** The page starts afresh for another account, so one student's test is never on the next one's screen. */
 export function MakeTestPage() {
-  const { t } = useLanguage();
+  const { user } = useAuth();
+  // The account that was last signed in: signing out, or a sign-in that ended, is not another account.
+  const [account, setAccount] = useState(user?.id ?? null);
+  if (user && user.id !== account) setAccount(user.id);
+  return <TestMaker key={account} account={account} />;
+}
+
+function TestMaker({ account }: { account: string | null }) {
+  const { language, t } = useLanguage();
   const { user, configured } = useAuth();
   const editingId = useRouteParam("id");
 
   const [catalog, setCatalog] = useState<CatalogSubject[] | null>(null);
+  const [catalogError, setCatalogError] = useState<unknown>(null);
+  const [catalogRetries, setCatalogRetries] = useState(0);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [loaded, setLoaded] = useState(!editingId);
 
@@ -133,31 +178,90 @@ export function MakeTestPage() {
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [visibility, setVisibility] = useState<TestVisibility>("friends");
   const [timed, setTimed] = useState(false);
-  const [minutes, setMinutes] = useState(20);
+  const minutesBox = useNumberBox(20, 1, limits.maxMinutes);
+  const minutes = minutesBox.value;
   const [items, setItems] = useState<EditorItem[]>([]);
-  const [picks, setPicks] = useState<Record<string, ExamQuestion | null>>({});
+  const [picks, setPicks] = useState<Picks>({});
+  // The site language the picks are in; null when that is not known.
+  const picksIn = useRef<Language | null>(language);
 
   const [bankOpen, setBankOpen] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  // The questions whose picture is on its way, by key.
+  const [uploading, setUploading] = useState<ReadonlySet<string>>(new Set());
+  const [reloads, setReloads] = useState(0);
 
+  // The id a new test is saved under, the same on every try (see saveStudentTest).
+  const newId = useRef<string>(crypto.randomUUID());
+  // The version that was opened, and how much text it held.
+  const opened = useRef<{ updatedAt?: string; textLength: number }>({ textLength: 0 });
+  const [baseline, setBaseline] = useState<string | null>(null);
+
+  // Left while it is saving, the page must not take the student anywhere when the answer comes.
+  const onScreen = useRef(true);
   useEffect(() => {
-    let active = true;
-    fetchCatalog()
-      .then((subjects) => active && setCatalog(subjects))
-      .catch(() => active && setCatalog([]));
+    onScreen.current = true;
     return () => {
-      active = false;
+      onScreen.current = false;
     };
   }, []);
 
-  // Editing: the test as it was saved, and the bank questions it picks.
+  function show(form: FormState) {
+    setTitle(form.title);
+    setSubjectId(form.subjectId);
+    setDifficulty(form.difficulty);
+    setVisibility(form.visibility);
+    setTimed(form.timed);
+    minutesBox.set(form.minutes);
+    setItems(
+      form.items.map((item) =>
+        typeof item === "string"
+          ? { key: newKey(), kind: "bank", questionId: item }
+          : { key: newKey(), kind: "own", own: item }
+      )
+    );
+  }
+
   useEffect(() => {
-    if (!user || !editingId) return;
+    let active = true;
+    setCatalogError(null);
+    fetchCatalog()
+      .then((subjects) => active && setCatalog(subjects))
+      .catch((cause: unknown) => active && setCatalogError(cause));
+    return () => {
+      active = false;
+    };
+  }, [catalogRetries]);
+
+  // Editing: the test as it was saved, and the bank questions it picks. First
+  // of all, though, the test that was on this page when the sign-in ended.
+  useEffect(() => {
+    if (!user) return;
+
+    const kept = findTestDraft(user.id, editingId);
+    if (kept) {
+      show(JSON.parse(kept.form) as FormState);
+      setPicks(kept.picks);
+      picksIn.current = null;
+      setBaseline(kept.baseline);
+      newId.current = kept.newId;
+      opened.current = kept.opened;
+      setSaveError(null);
+      setLoaded(true);
+      // A moment later: in development React runs an effect twice, and the second has to find it too.
+      window.setTimeout(forgetTestDraft, 0);
+      return;
+    }
+
+    if (!editingId) return;
     let active = true;
     setLoaded(false);
-    fetchMyTests()
+    setLoadError(null);
+    setSaveError(null);
+    setBaseline(null);
+    fetchMyTests(language)
       .then((mine) => {
         if (!active) return;
         const test = mine.tests.find((candidate) => candidate.id === editingId);
@@ -166,20 +270,18 @@ export function MakeTestPage() {
           setLoaded(true);
           return;
         }
-        setTitle(test.title);
-        setSubjectId(test.subjectId);
-        setDifficulty(test.difficulty);
-        setVisibility(test.visibility);
-        setTimed(test.timeLimitMinutes !== null);
-        if (test.timeLimitMinutes !== null) setMinutes(test.timeLimitMinutes);
-        setItems(
-          test.items.map((item) =>
-            item.kind === "own"
-              ? { key: newKey(), kind: "own", own: fromOwn(item) }
-              : { key: newKey(), kind: "bank", questionId: item.questionId }
-          )
-        );
+        show({
+          title: test.title,
+          subjectId: test.subjectId,
+          difficulty: test.difficulty,
+          visibility: test.visibility,
+          timed: test.timeLimitMinutes !== null,
+          minutes: test.timeLimitMinutes ?? 20,
+          items: test.items.map((item) => (item.kind === "own" ? fromOwn(item) : item.questionId))
+        });
+        opened.current = { updatedAt: test.updatedAt, textLength: studentTestTextLength(test) };
         setPicks(mine.picks);
+        picksIn.current = language;
         setLoaded(true);
       })
       .catch((cause: unknown) => {
@@ -190,7 +292,27 @@ export function MakeTestPage() {
     return () => {
       active = false;
     };
-  }, [user?.id, editingId]);
+    // Not on a change of language: loading again would undo what has been changed.
+  }, [user?.id, editingId, reloads]);
+
+  // The bank questions in the test follow the site language, as the bank beside
+  // them does. Nothing else in the test changes, and when they cannot be loaded
+  // they stay as they are.
+  useEffect(() => {
+    if (!user || !loaded || picksIn.current === language) return;
+    let active = true;
+    picksIn.current = null;
+    picksAgain(picks, async (subject, topicId) => (await fetchBankForPicking(subject, { language, topicId })).questions)
+      .then((again) => {
+        if (!active) return;
+        setPicks((current) => ({ ...current, ...again }));
+        picksIn.current = language;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user?.id, loaded, language]);
 
   const full = items.length >= limits.maxQuestions;
   const subjects = catalog ?? [];
@@ -203,7 +325,7 @@ export function MakeTestPage() {
   // a test of twenty questions typed on a phone was lost to one tap on the
   // back button. "Changed" is against the test as it was opened, so opening
   // one and leaving it untouched asks nothing.
-  const snapshot = JSON.stringify({
+  const form: FormState = {
     title,
     subjectId,
     difficulty,
@@ -211,18 +333,35 @@ export function MakeTestPage() {
     timed,
     minutes,
     items: items.map((item) => (item.kind === "own" ? item.own : item.questionId))
-  });
-  const [baseline, setBaseline] = useState<string | null>(null);
+  };
+  const snapshot = JSON.stringify(form);
   const leaving = useRef(false);
   useEffect(() => {
     if (loaded && baseline === null) setBaseline(snapshot);
   }, [loaded, baseline, snapshot]);
   const dirty = baseline !== null && snapshot !== baseline;
 
+  // What was wrong is said about the test as it was saved: it goes once the test is changed.
+  useEffect(() => setProblem(null), [snapshot]);
+
+  // The sign-in ended (here, in another tab, or on the server) with work on the
+  // page. The way to sign in leads off it, so the work is kept in this tab, for
+  // this account only, and put back when the page is opened again.
+  const signInEnded = !user || (saveError !== null && needsSignInAgain(saveError));
   useEffect(() => {
-    if (!dirty) return;
+    // Not after Sign out pressed here, which has asked whether to drop it.
+    if (!signInEnded || leaving.current || !dirty || account === null || baseline === null) return;
+    keepTestDraft({ account, editingId, newId: newId.current, opened: opened.current, baseline, form: snapshot, picks });
+  }, [signInEnded, dirty, account, editingId, baseline, snapshot, picks]);
+
+  useEffect(() => {
+    if (!dirty || signInEnded) return;
     const question = t("maker.leaveConfirm");
-    const stopGuard = setLeaveGuard((to) => leaving.current || to === "/make-test" || window.confirm(question));
+    const stopGuard = setLeaveGuard((to) => {
+      if (leaving.current || to === "/make-test") return true;
+      leaving.current = window.confirm(question);
+      return leaving.current;
+    });
     // Closing or reloading the tab is asked about by the browser, in its own words.
     const onUnload = (event: BeforeUnloadEvent) => {
       if (leaving.current) return;
@@ -234,7 +373,7 @@ export function MakeTestPage() {
       stopGuard();
       window.removeEventListener("beforeunload", onUnload);
     };
-  }, [dirty, t]);
+  }, [dirty, signInEnded, t]);
 
   if (!user) {
     return (
@@ -243,10 +382,12 @@ export function MakeTestPage() {
           <h1>{t("maker.titleNew")}</h1>
         </section>
         <section className="panel friends-panel">
-          <p className="panel-hint">{configured ? t("maker.signedOut") : t("settings.notConfigured")}</p>
+          <p className="panel-hint">
+            {!configured ? t("settings.notConfigured") : dirty ? t("maker.draftKept") : t("maker.signedOut")}
+          </p>
           {configured && (
             <div className="settings-actions">
-              <a className="primary-button" href={`#${signInRoute("login", "/make-test")}`}>
+              <a className="primary-button" href={`#${signInRoute("login", currentRoute())}`}>
                 {t("nav.signIn")}
               </a>
             </div>
@@ -278,17 +419,24 @@ export function MakeTestPage() {
     setItems((current) => [...current, { key: newKey(), kind: "bank", questionId: question.id }]);
   }
 
-  async function save() {
+  function remove(item: EditorItem) {
+    if (item.kind === "own" && hasWork(item.own) && !window.confirm(t("maker.removeConfirm"))) return;
+    setItems((current) => current.filter((other) => other.key !== item.key));
+  }
+
+  /** `overNewer` saves over a version that was saved somewhere else meanwhile. */
+  async function save(overNewer = false) {
     setProblem(null);
     setSaveError(null);
 
-    if (!title.trim()) return setProblem(t("maker.check.title"));
+    if (!title.trim()) return setProblem({ key: "maker.check.title" });
     // A pick the bank no longer has is left out rather than saved.
     const kept = items.filter((item) => item.kind === "own" || picks[item.questionId] !== null);
-    if (kept.length === 0) return setProblem(t("maker.check.none"));
-    for (const [index, item] of kept.entries()) {
+    if (kept.length === 0) return setProblem({ key: "maker.check.none" });
+    // By its number on the page, where the ones left out still stand.
+    for (const [index, item] of items.entries()) {
       if (item.kind !== "own") continue;
-      const found = ownProblem(item.own, index + 1, t);
+      const found = ownProblem(item.own, index + 1);
       if (found) return setProblem(found);
     }
 
@@ -297,15 +445,25 @@ export function MakeTestPage() {
       subjectId,
       difficulty,
       visibility,
-      timeLimitMinutes: timed ? Math.min(Math.max(1, Math.round(minutes)), limits.maxMinutes) : null,
+      timeLimitMinutes: timed ? minutes : null,
       items: kept.map((item): StudentTestItem =>
         item.kind === "own" ? toOwn(item.own) : { kind: "bank", questionId: item.questionId }
       )
     };
 
+    if (studentTestTextLength(draft) > Math.max(limits.maxTotalText, opened.current.textLength)) {
+      return setProblem({ key: "maker.check.tooLong" });
+    }
+
     setSaving(true);
     try {
-      await saveStudentTest(editingId, draft);
+      await saveStudentTest(editingId, draft, {
+        newId: newId.current,
+        updatedAt: overNewer ? undefined : opened.current.updatedAt
+      });
+      forgetTestDraft();
+      // The student went somewhere else meanwhile, and stays there.
+      if (!onScreen.current) return;
       // Saved: nothing is left to lose on the way out.
       leaving.current = true;
       navigate("/friends?tab=mine");
@@ -334,17 +492,21 @@ export function MakeTestPage() {
             {t("mytests.error.gone")}
           </p>
         ) : (
-          <StudentTestErrorBanner cause={loadError} />
+          <StudentTestErrorBanner cause={loadError} onRetry={() => setReloads((count) => count + 1)} />
         )}
       </div>
     );
   }
+
+  const pictureOnItsWay = items.some((item) => uploading.has(item.key));
 
   return (
     <div className="stack make-test">
       <a className="link-button friend-page-back" href="#/friends?tab=mine">
         ← {t("maker.back")}
       </a>
+      {/* Nothing can be written while it is being saved: it would not be in what is saved. */}
+      <fieldset className="stack maker-form" disabled={saving}>
       <section>
         <h1>{editingId ? t("maker.titleEdit") : t("maker.titleNew")}</h1>
         <p className="lede">{t("maker.lede")}</p>
@@ -393,14 +555,18 @@ export function MakeTestPage() {
             {timed && (
               <label className="maker-inline">
                 <input
-                  type="number"
-                  min={1}
-                  max={limits.maxMinutes}
-                  value={minutes}
-                  onChange={(event) => setMinutes(Number(event.currentTarget.value))}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={3}
+                  value={minutesBox.text}
+                  onChange={(event) => minutesBox.change(event.currentTarget.value)}
+                  onBlur={() => minutesBox.settle()}
                   className="maker-minutes"
                 />
                 <span>{t("maker.minutes")}</span>
+                <span className="field-hint">
+                  {fill(t("builder.minutesRange"), { min: "1", max: String(limits.maxMinutes) })}
+                </span>
               </label>
             )}
           </fieldset>
@@ -450,7 +616,7 @@ export function MakeTestPage() {
                   <button
                     type="button"
                     className="danger-button"
-                    onClick={() => setItems((current) => current.filter((other) => other.key !== item.key))}
+                    onClick={() => remove(item)}
                   >
                     {t("maker.remove")}
                   </button>
@@ -462,8 +628,18 @@ export function MakeTestPage() {
               ) : (
                 <OwnEditor
                   own={item.own}
+                  subjectId={subjectId}
                   number={index + 1}
                   onChange={(change) => update(item.key, change)}
+                  uploading={uploading.has(item.key)}
+                  onUploading={(on) =>
+                    setUploading((current) => {
+                      const next = new Set(current);
+                      if (on) next.add(item.key);
+                      else next.delete(item.key);
+                      return next;
+                    })
+                  }
                 />
               )}
             </li>
@@ -495,6 +671,8 @@ export function MakeTestPage() {
           <BankPicker
             subjectId={subjectId}
             catalog={subjects}
+            catalogError={catalogError}
+            onRetryCatalog={() => setCatalogRetries((count) => count + 1)}
             picked={pickedIds}
             full={full}
             onAdd={addPick}
@@ -502,17 +680,40 @@ export function MakeTestPage() {
           />
         )}
       </section>
+      </fieldset>
 
       {problem && (
         <p className="error-banner" role="alert">
-          {problem}
+          {fill(t(problem.key), { n: String(problem.number ?? "") })}
         </p>
       )}
       {saveError !== null && <StudentTestErrorBanner cause={saveError} />}
+      {saveError instanceof ApiError && saveError.code === "changed" && (
+        <div className="maker-add">
+          <button type="button" className="ghost-button" disabled={saving} onClick={() => void save(true)}>
+            {t("maker.saveAnyway")}
+          </button>
+          <button
+            type="button"
+            className="ghost-button"
+            disabled={saving}
+            onClick={() => {
+              if (window.confirm(t("maker.leaveConfirm"))) setReloads((count) => count + 1);
+            }}
+          >
+            {t("maker.openNewer")}
+          </button>
+        </div>
+      )}
 
       <div className="maker-save">
-        <button type="button" className="primary-button" disabled={saving} onClick={() => void save()}>
-          {saving ? t("maker.saving") : t("maker.save")}
+        <button
+          type="button"
+          className="primary-button"
+          disabled={saving || pictureOnItsWay}
+          onClick={() => void save()}
+        >
+          {saving ? t("maker.saving") : pictureOnItsWay ? t("maker.uploading") : t("maker.save")}
         </button>
       </div>
     </div>
@@ -521,19 +722,23 @@ export function MakeTestPage() {
 
 /** A bank question in the list: its text as it will be shown, or a note that it has left the bank. */
 function BankItemPreview({ question }: { question: ExamQuestion | null | undefined }) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   if (question === null) return <p className="warning-banner">{t("maker.bankGone")}</p>;
   if (!question) return null;
   return (
     <div className="maker-preview">
       <p className="maker-preview-prompt">
-        <MathText text={question.prompt} />
+        <PromptText prompt={question.prompt} part="lead" subjectId={question.subjectId} lang={questionLang(question.subjectId, question.prompt, language)} />
       </p>
+      <PromptText prompt={question.prompt} part="statements" subjectId={question.subjectId} lang={questionLang(question.subjectId, question.prompt, language)} />
+      {question.imageUrl && (
+        <img className="maker-picture" src={question.imageUrl} alt={t("exam.diagram")} loading="lazy" />
+      )}
       {question.options.length > 0 && (
         <ol className="maker-preview-options" type="A">
           {question.options.map((option, index) => (
-            <li key={index}>
-              <MathText text={option} />
+            <li key={index} lang={questionLang(question.subjectId, option, language)}>
+              <MathText text={option} subjectId={question.subjectId} />
             </li>
           ))}
         </ol>
@@ -545,22 +750,28 @@ function BankItemPreview({ question }: { question: ExamQuestion | null | undefin
 /** One of the student's own questions, being written. */
 function OwnEditor({
   own,
+  subjectId,
   number,
-  onChange
+  onChange,
+  uploading,
+  onUploading
 }: {
   own: OwnDraft;
+  subjectId: string;
   number: number;
   onChange: (change: (own: OwnDraft) => OwnDraft) => void;
+  /** Kept by the page, which cannot save the test while a picture is on its way. */
+  uploading: boolean;
+  onUploading: (on: boolean) => void;
 }) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const id = useId();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<unknown>(null);
   const choice = own.type !== "short-answer";
 
   async function upload(file: File) {
-    setUploading(true);
+    onUploading(true);
     setUploadError(null);
     try {
       const imageUrl = await uploadTestPicture(file);
@@ -568,7 +779,7 @@ function OwnEditor({
     } catch (cause) {
       setUploadError(cause);
     } finally {
-      setUploading(false);
+      onUploading(false);
       if (fileRef.current) fileRef.current.value = "";
     }
   }
@@ -632,14 +843,20 @@ function OwnEditor({
         <div className="maker-preview" aria-label={t("maker.preview")}>
           <span className="maker-preview-label">{t("maker.preview")}</span>
           <p className="maker-preview-prompt">
-            <MathText text={own.prompt} />
+            <PromptText prompt={own.prompt} part="lead" subjectId={subjectId} lang={questionLang(subjectId, own.prompt, language)} />
           </p>
+          <PromptText prompt={own.prompt} part="statements" subjectId={subjectId} lang={questionLang(subjectId, own.prompt, language)} />
         </div>
       )}
 
       {choice ? (
         <fieldset className="maker-options">
-          <legend>{t("maker.options")}</legend>
+          <legend>
+            {t("maker.options")}{" "}
+            <span className="maker-tick-hint">
+              {t(own.type === "multiple-choice" ? "maker.tickRight" : "maker.tickAllRight")}
+            </span>
+          </legend>
           {own.options.map((option, index) => {
             const letter = LETTERS[index];
             const isRight = own.right.includes(index);
@@ -669,7 +886,9 @@ function OwnEditor({
                     aria-label={fill(t("maker.rightOptionAria"), { letter })}
                     onChange={(event) => setRight(index, event.currentTarget.checked)}
                   />
-                  <span aria-hidden="true">{t("maker.rightOption")}</span>
+                  <span className="maker-right-word" aria-hidden="true">
+                    {t("maker.rightOption")}
+                  </span>
                 </label>
                 {own.options.length > limits.minOptions && (
                   <button
@@ -769,9 +988,12 @@ function OwnEditor({
         {uploadError !== null &&
           // The two refusals of the picture itself, in the site language; the
           // rest (signed out, too many) as any failure here is worded.
-          (uploadError instanceof ApiError && (uploadError.status === 400 || uploadError.status === 413) ? (
+          (uploadError instanceof PhotoError ||
+          (uploadError instanceof ApiError && (uploadError.status === 400 || uploadError.status === 413)) ? (
             <p className="error-banner" role="alert">
-              {uploadError.status === 413 ? t("maker.pictureTooBig") : t("maker.pictureNotImage")}
+              {(uploadError instanceof PhotoError ? uploadError.problem === "too-large" : uploadError.status === 413)
+                ? t("maker.pictureTooBig")
+                : t("maker.pictureNotImage")}
             </p>
           ) : (
             <StudentTestErrorBanner cause={uploadError} />
@@ -785,6 +1007,8 @@ function OwnEditor({
 function BankPicker({
   subjectId,
   catalog,
+  catalogError,
+  onRetryCatalog,
   picked,
   full,
   onAdd,
@@ -792,17 +1016,23 @@ function BankPicker({
 }: {
   subjectId: string;
   catalog: CatalogSubject[];
+  /** Why the topics could not be loaded, or null. */
+  catalogError: unknown;
+  onRetryCatalog: () => void;
   picked: ReadonlySet<string>;
   full: boolean;
   onAdd: (question: ExamQuestion) => void;
   onClose: () => void;
 }) {
-  const { t } = useLanguage();
-  const [topicId, setTopicId] = useState("");
+  const { language, t } = useLanguage();
+  const [retries, setRetries] = useState(0);
+  // A topic belongs to its subject: with another subject chosen it is "all" again.
+  const [topic, setTopic] = useState({ subjectId, id: "" });
+  const topicId = topic.subjectId === subjectId ? topic.id : "";
   const [search, setSearch] = useState("");
   const [asked, setAsked] = useState(search);
   const [load, setLoad] = useState<
-    { status: "loading" } | { status: "ready"; questions: ExamQuestion[] } | { status: "error"; cause: unknown }
+    { status: "loading" } | ({ status: "ready" } & BankPage) | { status: "error"; cause: unknown }
   >({ status: "loading" });
   const topics = catalog.find((subject) => subject.id === subjectId)?.topics ?? [];
 
@@ -815,13 +1045,13 @@ function BankPicker({
   useEffect(() => {
     let active = true;
     setLoad({ status: "loading" });
-    fetchBankForPicking(subjectId, { topicId: topicId || undefined, search: asked })
-      .then((questions) => active && setLoad({ status: "ready", questions }))
+    fetchBankForPicking(subjectId, { language, topicId: topicId || undefined, search: asked })
+      .then((page) => active && setLoad({ status: "ready", ...page }))
       .catch((cause: unknown) => active && setLoad({ status: "error", cause }));
     return () => {
       active = false;
     };
-  }, [subjectId, topicId, asked]);
+  }, [subjectId, topicId, asked, language, retries]);
 
   return (
     <div className="maker-bank" role="region" aria-labelledby="maker-bank-title">
@@ -837,7 +1067,7 @@ function BankPicker({
       <div className="maker-fields">
         <label className="maker-field">
           <span>{t("maker.bankTopic")}</span>
-          <select value={topicId} onChange={(event) => setTopicId(event.currentTarget.value)}>
+          <select value={topicId} onChange={(event) => setTopic({ subjectId, id: event.currentTarget.value })}>
             <option value="">{t("maker.bankAllTopics")}</option>
             {topics.map((topic) => (
               <option key={topic.id} value={topic.id}>
@@ -862,7 +1092,16 @@ function BankPicker({
           {t("maker.bankLoading")}
         </p>
       )}
-      {load.status === "error" && <StudentTestErrorBanner cause={load.cause} />}
+      {/* One message for both: with the server away the topics and the questions fail together. */}
+      {(load.status === "error" || catalogError !== null) && (
+        <StudentTestErrorBanner
+          cause={load.status === "error" ? load.cause : catalogError}
+          onRetry={() => {
+            if (load.status === "error") setRetries((count) => count + 1);
+            if (catalogError !== null) onRetryCatalog();
+          }}
+        />
+      )}
       {load.status === "ready" &&
         (load.questions.length === 0 ? (
           <p className="panel-hint">{t("maker.bankEmpty")}</p>
@@ -894,6 +1133,11 @@ function BankPicker({
             })}
           </ul>
         ))}
+      {load.status === "ready" && load.total > load.questions.length && (
+        <p className="field-hint">
+          {fill(t("maker.bankCut"), { shown: String(load.questions.length), total: String(load.total) })}
+        </p>
+      )}
     </div>
   );
 }

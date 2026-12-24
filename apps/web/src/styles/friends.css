@@ -215,6 +215,8 @@
 
 .friend-card-foot {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .friend-confirm {
@@ -239,6 +241,16 @@
 /* ------------------------------------------------------------- small screens */
 
 @media (max-width: 480px) {
+  /* Columns as wide as their words, so a word is not broken in the middle. */
+  .friend-compare {
+    table-layout: auto;
+  }
+
+  .friend-compare th,
+  .friend-compare td {
+    overflow-wrap: break-word;
+  }
+
   /* A full-width button is the easier thing to hit with a thumb. */
   .friends-add-form,
   .friends-add-form .primary-button {
@@ -315,7 +327,7 @@
 }
 
 .friends-tab:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--brand));
+  outline: 3px solid var(--brand);
   outline-offset: 2px;
 }
 
@@ -330,6 +342,10 @@
 
 .student-tests-head h2 {
   margin: 0;
+}
+
+.student-tests-more {
+  margin-top: 14px;
 }
 
 .student-test-list {
@@ -424,6 +440,14 @@
 }
 
 /* -------------------------------------------------- making a test */
+/* The whole form, to switch it off while the test is being saved. */
+.maker-form {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
 .maker-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -461,12 +485,6 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border: 1px solid var(--field-border, var(--border));
-  border-radius: var(--radius-sm, 8px);
-  padding: 9px 11px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
 }
 
 .maker-field textarea {
@@ -522,6 +540,7 @@
   margin: 12px 0 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -563,10 +582,12 @@
 
 .maker-own {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
 .maker-preview {
+  overflow-wrap: anywhere;
   border-radius: var(--radius-sm, 8px);
   padding: 10px 12px;
   background: var(--surface-alt);
@@ -605,7 +626,7 @@
   gap: 8px;
 }
 
-.maker-option.right input[type="text"] {
+.maker-options .maker-option.right input[type="text"]:not([type="checkbox"]) {
   border-color: var(--success);
 }
 
@@ -615,6 +636,10 @@
   gap: 4px;
   font-size: 0.9rem;
   white-space: nowrap;
+}
+
+.maker-tick-hint {
+  display: none;
 }
 
 .maker-remove-option {
@@ -627,6 +652,8 @@
 }
 
 .maker-picture {
+  background: #fff;
+  padding: 6px;
   max-width: min(100%, 360px);
   max-height: 260px;
   border-radius: var(--radius-sm, 8px);
@@ -729,15 +756,23 @@
     text-align: center;
   }
 
-  /* One row per option on a phone too: the word "Right" goes, the radio or
-     box stays (it keeps its label for a screen reader), and the right
-     option's field is still marked green. */
+  /* One row per option on a phone too: the heading above them says what the
+     circles mark, so the word "Right" beside each is left out. */
+  .maker-tick-hint {
+    display: inline;
+  }
+
+  .maker-right-word {
+    display: none;
+  }
+
   .maker-option {
     gap: 6px;
   }
 
-  .maker-right span {
-    display: none;
+  .maker-right input {
+    width: 20px;
+    height: 20px;
   }
 
   .maker-item-tools {

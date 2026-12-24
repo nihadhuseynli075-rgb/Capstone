@@ -13,6 +13,8 @@ import { fill } from "../friends/fill";
 function explainErrorText(cause: unknown, t: (key: TranslationKey) => string): string {
   if (cause instanceof ApiError) {
     if (cause.code === "ai-declined") return t("ai.declined");
+    // Asked before the page was left and reopened: that reply is still on its way.
+    if (cause.code === "explain-busy") return t("ai.busy");
     if (cause.code === "too-many-explanations") return t("ai.tooMany");
     // The API counts the replies a question gets. Asked again after the page
     // was left and reopened, a question that has had its five says so.
@@ -67,10 +69,19 @@ function ReplyLine({ pieces, subjectId, inAzerbaijani }: { pieces: ReplyPiece[];
             </span>
           );
         }
-        // No subject here: the one-letter rule is for an option ("x"), not for
-        // a word between two formulas ("$x$ a $y$").
+        // Not told that it is maths: the one-letter rule is for an option ("x"),
+        // not for a word between two formulas ("$x$ a $y$"). A language subject
+        // is passed on, so 1/2 or 24/7 stays as typed there.
         const afterFormula = pieces[index - 1]?.kind === "math";
-        return <MathText key={index} text={piece.text} afterFormula={afterFormula} azerbaijani={azerbaijani} />;
+        return (
+          <MathText
+            key={index}
+            text={piece.text}
+            subjectId={subjectId === "math" ? undefined : subjectId}
+            afterFormula={afterFormula}
+            azerbaijani={azerbaijani}
+          />
+        );
       })}
     </>
   );
@@ -96,6 +107,15 @@ function Reply({ text, subjectId }: { text: string; subjectId?: string }) {
 
 /** The drawing of a reply by itself, for the tests: it needs no request. */
 export { Reply as AskAiReply };
+
+/**
+ * The AI's comment on a written answer. In maths it is drawn as an explanation
+ * is, since the marker may write $x^2$ although it is asked not to. In a
+ * language test it stays as written: "3/5" there is a mark, not a fraction.
+ */
+export function WrittenFeedback({ text, subjectId }: { text: string; subjectId?: string }) {
+  return subjectId === "math" ? <Reply text={text} subjectId={subjectId} /> : <>{text}</>;
+}
 
 /**
  * "Explain with AI" under a mistake (session of 25 Nov 2026): the AI (Gemini or ChatGPT) says
@@ -136,7 +156,9 @@ export function AskAi({
     try {
       const { reply } = await explainQuestion(attemptId, { position, language, question });
       setTurns((current) => [...current, { question, reply: reply.slice(0, explainLimits.maxReply) }]);
-      setAsk("");
+      // Only the words that were sent: the next question may have been typed
+      // while this one was being answered.
+      setAsk((current) => (current.trim() === question ? "" : current));
     } catch (cause) {
       setError(cause);
     } finally {

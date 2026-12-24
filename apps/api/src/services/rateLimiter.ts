@@ -31,6 +31,8 @@ export interface RateLimiter {
    * itself never fits, and answers Infinity.
    */
   take(address: string, cost?: number): number;
+  /** Gives back the newest request counted from this address, for one that turned out to cost nothing. */
+  giveBack(address: string): void;
 }
 
 export function createRateLimiter({ maxRequests, windowMs, now = Date.now }: RateLimiterOptions): RateLimiter {
@@ -70,6 +72,10 @@ export function createRateLimiter({ maxRequests, windowMs, now = Date.now }: Rat
       for (let taken = 0; taken < cost; taken += 1) recent.push(at);
       entries.set(address, recent);
       return 0;
+    },
+
+    giveBack(address) {
+      entries.get(address)?.pop();
     }
   };
 }

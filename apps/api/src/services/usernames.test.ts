@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import {
+import { isReservedName,
   isReservedUsername,
   normalizeUsername,
   reservedUsernames,
   usernameLimits,
   usernamePattern,
-  usernameProblem
-} from "@grade9/shared";
+  usernameProblem } from "@grade9/shared";
+import { toPerson } from "../repositories/friendRepository";
 import { checkUsername, isUsernameConflict, refusalFor, takenRefusal } from "./usernames";
 
 describe("normalizeUsername", () => {
@@ -111,7 +111,7 @@ describe("usernameProblem", () => {
   });
 
   test("but a name that merely contains one is fine", () => {
-    for (const name of ["admins", "administrator1", "exampeak2", "mysupport", "teamwork"]) {
+    for (const name of ["adminton", "administrate", "mysupport", "teamwork"]) {
       assert.equal(usernameProblem(name), null, name);
     }
   });
@@ -230,5 +230,33 @@ describe("isUsernameConflict", () => {
       false
     );
     assert.equal(isUsernameConflict({ message: "username" }), false);
+  });
+});
+
+describe("names that would pass for the site or its people", () => {
+  test("are refused as a full name, in the site's three languages", () => {
+    for (const name of ["Exampeak Admin", "EXAM PEAK", "Exampeak-Team", "Aysel (Support)", "Admin2", "Müəllim Əli", "Администратор", "Еxampeak Admin", "Exаmpeak", "Ехампеак", "Admins", "Ad-min", "Администрация", "Техподдержка"]) {
+      assert.equal(isReservedName(name), true, name);
+    }
+  });
+
+  test("other names are left alone, also with such a word inside another", () => {
+    for (const name of ["Nihad Huseynli", "Badmin Tonov", "Supportov", "Алексей Учитель", "Peak Exam", "Əliyev Kamran", "Анна-Мария Попова", "Aysel Ad Mina"]) {
+      assert.equal(isReservedName(name), false, name);
+    }
+  });
+
+  test("are refused as a username too", () => {
+    for (const name of ["exampeak_admin", "admin2", "the.exampeak", "support_1"]) {
+      assert.equal(usernameProblem(name), "reserved", name);
+    }
+    for (const name of ["badminton", "nihad.s", "supporter"]) assert.equal(usernameProblem(name), null, name);
+  });
+
+  test("are not shown to other students when a sign-up made one", () => {
+    const person = toPerson({ id: "1", full_name: "Exampeak Admin", username: "exampeak_admin", avatar_url: null });
+    assert.equal(person.fullName, "Exampeak student");
+    assert.equal(person.username, "");
+    assert.equal(toPerson({ id: "2", full_name: "Aysel", username: "aysel" }).username, "aysel");
   });
 });

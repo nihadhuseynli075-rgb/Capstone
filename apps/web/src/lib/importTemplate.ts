@@ -139,10 +139,11 @@ const ANSWER_OPTIONS: Layout = {
     { header: "Subject", required: true, note: "English, Mathematics or Russian" },
     { header: "Topic", required: true, note: "e.g. Grammar, Reading, Vocabulary, Algebra, Geometry. A new topic is accepted." },
     { header: "Subtopic", required: false, note: "Free text, e.g. Passive voice" },
+    { header: "Type", required: false, note: "Blank for a choice question or a short answer. For a written answer write open-ended: it is marked by the AI marker." },
     { header: "Question (English)", required: true, note: "The question text exactly as on the paper (in Russian for Russian questions)" },
     { header: "Difficulty", required: false, note: "1 easy, 2 medium, 3 hard. Blank is medium." },
     { header: "Answer Options", required: false, note: "Every option in this one cell, one per line: A) ... B) ... up to E). Blank for short and written answers." },
-    { header: "Correct Answer", required: true, note: "The letter (A to E), or the answer itself for a short answer, without units or signs (115, not 115°)." },
+    { header: "Correct Answer", required: true, note: "The letter (A to E), or the answer itself for a short answer, without units or signs (115, not 115°). For a written answer (Type open-ended), the marking guide." },
     ...passageColumns,
     imageColumn,
     { header: "Date", required: false, note: "12 April 2026 (or 12.04.2026). With Variant, Sector and Q#, importing again updates instead of adding copies." },
@@ -156,6 +157,7 @@ const ANSWER_OPTIONS: Layout = {
     SUBJECT_NAMES[subjectId],
     example.topic,
     example.subtopic,
+    "",
     example.question,
     example.difficulty,
     example.options.map((option, index) => `${String.fromCharCode(65 + index)}) ${option}`).join("\n"),
@@ -279,27 +281,36 @@ const EXAMPLES: Record<TemplateSubjectId, Example[]> = {
   ]
 };
 
-/** Quotes a cell the way spreadsheets export one: only when it holds a comma, quote or line break. */
+/** Quotes a cell the way spreadsheets export one: only when it holds a separator, quote or line break. */
 function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  return /[",;\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 /**
  * The template file for one subject. It starts with a byte order mark, because
  * Excel opens a UTF-8 file without one in the old encoding and shows every
  * Azerbaijani and Russian letter as nonsense; the importer drops the mark.
+ *
+ * Excel splits the columns at semicolons wherever the comma is the decimal
+ * mark, Azerbaijani and Russian Windows among them, and puts a file with commas
+ * into one column there. The importer reads either.
  */
-export function templateCsv(subjectId: TemplateSubjectId): string {
+export function templateCsv(subjectId: TemplateSubjectId, separator: "," | ";" = ","): string {
   const layout = templateLayout(subjectId);
-  const lines = [layout.columns.map((column) => csvCell(column.header)).join(",")];
+  const lines = [layout.columns.map((column) => csvCell(column.header)).join(separator)];
   for (const example of EXAMPLES[subjectId]) {
-    lines.push(layout.row(subjectId, example).map(csvCell).join(","));
+    lines.push(layout.row(subjectId, example).map(csvCell).join(separator));
   }
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
 
-export function templateFileName(subjectId: TemplateSubjectId): string {
-  return `exampeak-import-template-${subjectId}.csv`;
+export function templateFileName(subjectId: TemplateSubjectId, separator: "," | ";" = ","): string {
+  return `exampeak-import-template-${subjectId}${separator === ";" ? "-excel" : ""}.csv`;
+}
+
+/** The questions of a subject's example rows, which the import leaves out (see templateExamples.ts in the API). */
+export function templateExampleQuestions(subjectId: TemplateSubjectId): string[] {
+  return EXAMPLES[subjectId].map((example) => example.question);
 }
 
 export function templateSubjectName(subjectId: TemplateSubjectId): string {
@@ -334,6 +345,9 @@ export function templateAiInstruction(subjectId: TemplateSubjectId): string {
     "- One row per question. Copy the question and option text exactly; do not translate, shorten or correct it.",
     optionRule,
     "- Correct Answer is the letter of the right option. For short answers, give the answer without units or signs (115, not 115°; 16, not 16 cm).",
+    ...(layout.id === "one-table"
+      ? []
+      : ["- For a written answer, put open-ended in Type and the marking guide in Correct Answer. Leave Type blank for every other question."]),
     "- Passages: give every question about the same text the same Passage Title. Put the full passage text in \"Passage / Text Related to the Question\" on the first of those questions. Number the questions (the number column) so they keep the paper's order.",
     "- If a question has a picture, write \"picture\" in Image. Otherwise leave Image blank.",
     "- Leave a cell blank when the sheet has nothing for it. Never invent an answer, a difficulty or a passage.",

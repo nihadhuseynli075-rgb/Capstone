@@ -228,6 +228,22 @@ export function navigateAway(path: string): void {
 }
 
 /**
+ * Whether the page on screen may be left for `path`: asks its guard, if it has
+ * one. For something that ends the page before the address changes (signing
+ * out), which goes on with `navigateAsked` afterwards.
+ */
+export function mayLeave(path: string): boolean {
+  return leaveGuard === null || leaveGuard(path);
+}
+
+/** Goes to `path` when leaving has already been asked about. */
+export function navigateAsked(path: string): void {
+  if (path === currentPath()) return;
+  alreadyAsked = true;
+  navigate(path);
+}
+
+/**
  * Swaps the whole address for `path`, without adding a step to the history.
  *
  * For tidying up after a sign-in redirect, which leaves its result in the

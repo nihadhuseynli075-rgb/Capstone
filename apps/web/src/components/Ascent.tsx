@@ -1,5 +1,6 @@
 import { useId } from "react";
 import "../styles/ascent.css";
+import { nearestIndex } from "../lib/nearestIndex";
 
 /**
  * "The Ascent": a student's finished tests drawn as a mountain ridge, in the
@@ -225,7 +226,7 @@ export function Ascent(props: AscentProps) {
       <div className="ascent-canvas">
         <Ridge spots={spots} gradientId={gradientId} />
 
-        <span className="ascent-marker is-camp" style={{ left: `${spots[0].x}%`, top: `${spots[0].y}%` }}>
+        <span className="ascent-marker is-camp" style={{ left: `${spots[0].x}%`, top: points.length ? `min(${spots[0].y}%, calc(100% - 35px))` : `${spots[0].y}%` }}>
           <Tent />
         </span>
 
@@ -245,7 +246,16 @@ export function Ascent(props: AscentProps) {
               )}
 
               {interactive ? (
-                <button type="button" tabIndex={-1} className="ascent-dot" onClick={() => onSelect?.(point.id)}>
+                <button type="button" tabIndex={-1} className="ascent-dot" onClick={(event) => {
+                  // Touch areas of close points overlap, so the point nearest the tap wins.
+                  const dots = event.currentTarget.closest(".ascent-canvas")!.querySelectorAll(".ascent-dot");
+                  const centres = Array.from(dots, (dot) => {
+                    const box = dot.getBoundingClientRect();
+                    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+                  });
+                  const tapped = event.detail ? nearestIndex(centres, event.clientX, event.clientY) : index;
+                  onSelect?.(points[tapped].id);
+                }}>
                   <span className="ascent-tip">{point.label}</span>
                 </button>
               ) : (

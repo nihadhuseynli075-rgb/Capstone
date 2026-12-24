@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ForwardedRef, type MutableRefObject } from "react";
 import type { Passage, PassageDraft } from "@grade9/shared";
 import { paperYearLimits, passageLimits, subjectName, subjects } from "@grade9/shared";
 import { createPassage, deletePassage, updatePassage } from "../services/passagesApi";
 import { ApiError } from "../services/apiClient";
+import type { PassagesState } from "../features/admin/questionLists";
+import { adminText } from "./adminText";
+import { PassagesNote } from "./PassagesNote";
 
 /**
  * The Passages tab: the reading texts that several questions are about.
@@ -10,34 +13,84 @@ import { ApiError } from "../services/apiClient";
  * A passage is typed or pasted here once, then chosen on each of its questions
  * in the question form (or linked by its id in a spreadsheet import). Students
  * see it beside those questions, which come one after another in a test.
+ *
+ * The page keeps it mounted and only hides it, so a text half typed is still
+ * there after a look at another tab.
  */
-export function AdminPassages({
-  initialEditing = null,
+export const AdminPassages = forwardRef(function AdminPassages({
+  active,
   passages,
+  passagesState,
+  onRetryPassages,
   questionCounts,
   onChanged,
   onSessionEnded,
   onShowQuestions
 }: {
-  /** A passage to open in the form straight away (Edit passage on the question list). */
-  initialEditing?: Passage | null;
+  /** Whether its tab is the one shown. */
+  active: boolean;
   passages: Passage[];
+  passagesState: PassagesState;
+  onRetryPassages: () => void;
   questionCounts: Record<string, number>;
   /** Called after a save or delete, so the page reads the passages again. */
   onChanged: () => Promise<void>;
   onSessionEnded: () => void;
   /** Shows the question list narrowed to one passage's questions. */
   onShowQuestions: (passage: Passage) => void;
-}) {
-  const [editing, setEditing] = useState<Passage | "new" | null>(initialEditing);
+}, ref: ForwardedRef<PassagesHandle>) {
+  // The form that is open, numbered so that each opening starts a new one,
+  // from the text as it is at that moment.
+  const [form, setForm] = useState<{ passage: Passage | null; opened: number } | null>(null);
+  const openings = useRef(0);
+  // The form whose save found that somebody else had saved the text since.
+  const [changedForm, setChangedForm] = useState<number | null>(null);
+  const formChanged = useRef<() => boolean>(() => false);
+  const formBox = useRef<HTMLDivElement>(null);
   const [subjectFilter, setSubjectFilter] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const shown = passages.filter((passage) => !subjectFilter || passage.subjectId === subjectFilter);
 
+  // What the last press said does not apply when the tab is opened again.
+  useEffect(() => {
+    if (active) return;
+    setNotice(null);
+    setError(null);
+  }, [active]);
+
+  function showForm(passage: Passage | null) {
+    openings.current += 1;
+    setForm({ passage, opened: openings.current });
+    setNotice(null);
+    setError(null);
+  }
+
+  /**
+   * Opens a text (or an empty form) and goes to it: the form is above the
+   * list, out of sight of the button that was pressed. The text already open
+   * with changes in it is gone back to as it was left; any other one is asked
+   * about before it is thrown away. False when the admin says no.
+   */
+  function open(passage: Passage | null): boolean {
+    const changed = formChanged.current();
+    const same = form !== null && form.passage?.id === passage?.id;
+    if (changed && !same && !window.confirm(adminText.discardPassage)) return false;
+    if (!(changed && same)) showForm(passage);
+    window.requestAnimationFrame(() => {
+      formBox.current?.scrollIntoView({ block: "start" });
+      formBox.current?.querySelector<HTMLInputElement>("input[type=text]")?.focus({ preventScroll: true });
+    });
+    return true;
+  }
+
+  useImperativeHandle(ref, () => ({ open, hasChanges: () => formChanged.current() }));
+
   function failed(cause: unknown) {
+    setNotice(null);
     if (cause instanceof ApiError && cause.status === 401) {
+      setError(adminText.notDone);
       onSessionEnded();
       return;
     }
@@ -56,7 +109,7 @@ export function AdminPassages({
     try {
       await deletePassage(passage.id);
       setNotice(`Deleted "${passage.title}".`);
-      if (editing !== "new" && editing?.id === passage.id) setEditing(null);
+      setForm((current) => (current?.passage?.id === passage.id ? null : current));
       await onChanged();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 404) {
@@ -88,11 +141,7 @@ export function AdminPassages({
         <button
           type="button"
           className="primary-button"
-          onClick={() => {
-            setEditing("new");
-            setNotice(null);
-            setError(null);
-          }}
+          onClick={() => open(null)}
         >
           Add a passage
         </button>
@@ -109,22 +158,51 @@ export function AdminPassages({
         </p>
       )}
 
-      {editing && (
-        <PassageForm
-          key={editing === "new" ? "new" : editing.id}
-          initial={editing === "new" ? null : editing}
-          defaultSubject={subjectFilter || "azerbaijani"}
-          onCancel={() => setEditing(null)}
-          onSaved={async (saved, wasNew) => {
-            setEditing(null);
-            setNotice(wasNew ? `Added "${saved.title}". Choose it on its questions in the question form.` : `Saved "${saved.title}".`);
-            await onChanged();
-          }}
-          onFailed={failed}
-        />
+      {form && (
+        <div ref={formBox}>
+          <PassageForm
+            key={form.opened}
+            initial={form.passage}
+            changedRef={formChanged}
+            defaultSubject={subjectFilter || "azerbaijani"}
+            onCancel={() => setForm(null)}
+            onSaved={async (saved, wasNew) => {
+              setForm((current) => (current?.opened === form.opened ? null : current));
+              setError(null);
+              setNotice(wasNew ? `Added "${saved.title}". Choose it on its questions in the question form.` : `Saved "${saved.title}".`);
+              await onChanged();
+            }}
+            onFailed={async (cause) => {
+              if (cause instanceof ApiError && cause.code === "changed-elsewhere") {
+                setNotice(null);
+                setError(null);
+                await onChanged();
+                setChangedForm(form.opened);
+                return;
+              }
+              failed(cause);
+            }}
+          />
+          {changedForm === form.opened && (
+            <p className="error-banner" role="alert">
+              {adminText.editChanged}{" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  const newest = passages.find((passage) => passage.id === form.passage?.id);
+                  if (newest) showForm(newest);
+                }}
+              >
+                {adminText.openNewest}
+              </button>
+            </p>
+          )}
+        </div>
       )}
 
-      {shown.length === 0 ? (
+      <PassagesNote state={passagesState} onRetry={onRetryPassages} />
+      {passagesState !== "ready" ? null : shown.length === 0 ? (
         <p className="empty-note">
           No passages yet. Add the text of a reading task here once, then choose it on each of its questions.
         </p>
@@ -155,7 +233,7 @@ export function AdminPassages({
                     {count === 0 ? "No questions yet" : `${count} question${count === 1 ? "" : "s"}`}
                   </button>
                   <div className="row-actions">
-                    <button type="button" className="ghost-button" onClick={() => setEditing(passage)}>
+                    <button type="button" className="ghost-button" onClick={() => open(passage)}>
                       Edit
                     </button>
                     <button type="button" className="danger-button" onClick={() => void remove(passage)}>
@@ -170,20 +248,31 @@ export function AdminPassages({
       )}
     </div>
   );
+});
+
+/** What the page can ask of the panel. */
+export interface PassagesHandle {
+  /** Opens a text in the form (null for an empty one). False when the admin keeps the one being typed. */
+  open(passage: Passage | null): boolean;
+  /** Whether a text is open with changes that are not saved. */
+  hasChanges(): boolean;
 }
 
 function PassageForm({
   initial,
+  changedRef,
   defaultSubject,
   onCancel,
   onSaved,
   onFailed
 }: {
   initial: Passage | null;
+  /** Told how to ask whether anything here differs from how the form opened. */
+  changedRef: MutableRefObject<() => boolean>;
   defaultSubject: string;
   onCancel: () => void;
   onSaved: (passage: Passage, wasNew: boolean) => Promise<void>;
-  onFailed: (cause: unknown) => void;
+  onFailed: (cause: unknown) => Promise<void>;
 }) {
   const [subjectId, setSubjectId] = useState(initial?.subjectId ?? defaultSubject);
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -192,6 +281,17 @@ function PassageForm({
   const [source, setSource] = useState(initial?.source ?? "");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The same with every try, so a lost answer cannot add the text twice.
+  const [newId] = useState(() => crypto.randomUUID?.());
+
+  const contents = JSON.stringify([subjectId, title, body, paperYear, source]);
+  const [openedWith] = useState(contents);
+  useEffect(() => {
+    changedRef.current = () => contents !== openedWith;
+    return () => {
+      changedRef.current = () => false;
+    };
+  }, [changedRef, contents, openedWith]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -211,10 +311,10 @@ function PassageForm({
     setSaving(true);
     setProblem(null);
     try {
-      const { passage } = initial ? await updatePassage(initial.id, draft) : await createPassage(draft);
+      const { passage } = initial ? await updatePassage(initial.id, draft, initial.updatedAt) : await createPassage(draft, newId);
       await onSaved(passage, initial === null);
     } catch (cause) {
-      onFailed(cause);
+      await onFailed(cause);
     } finally {
       setSaving(false);
     }
@@ -264,6 +364,8 @@ function PassageForm({
           Paper year
           <input
             type="number"
+            // Chrome changes the number when the page is scrolled with the cursor in the box.
+            onWheel={(event) => event.currentTarget.blur()}
             min={paperYearLimits.min}
             max={paperYearLimits.max}
             value={paperYear}

@@ -186,6 +186,9 @@
 }
 
 .greeting-stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   min-width: 128px;
   padding: 10px 14px;
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -457,10 +460,14 @@
   gap: 8px;
   padding: 6px 12px 6px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--on-brand);
   font-size: 0.88rem;
   font-weight: 650;
+}
+
+[data-theme="dark"] .dash-tile-step {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .dash-tile-step-n {

@@ -3,6 +3,7 @@ import type { SubmittedAnswer } from "@grade9/shared";
 import { canPause, decodeAnswerSet, encodeAnswerSet, writtenAnswerMaxLength } from "@grade9/shared";
 import { MathText } from "../components/MathText";
 import { PassageText, PromptText } from "../components/PromptText";
+import { QuestionImage } from "../components/QuestionImage";
 import { navigate, replaceRoute, setLeaveGuard } from "../app/router";
 import { useAuth } from "../features/auth/AuthContext";
 import { SignInToFinishButton } from "../features/auth/SignInToFinishButton";
@@ -11,21 +12,28 @@ import {
   clearActiveTest,
   deadlineOf,
   forgetResultsDue,
+  hasNoRoomFor,
+  holdPaper,
   loadActiveTest,
   loadLastResult,
   markHandedIn,
   markResultsDue,
+  saveActiveTest,
   saveLastResult,
   savePause,
   saveProgress,
   secondsLeftOn,
+  takeActiveTest,
   takeResultsDue,
   type ActiveTest
 } from "../lib/examSession";
+import { STILL_MARKING_MAX_WAIT_MS, STILL_MARKING_RETRY_MS, findHandIn, isStillMarking, pauseSurelyStands } from "../lib/handedIn";
 import { useLanguage } from "../lib/i18n";
+import { peekIdentity } from "../lib/studentKey";
 import { difficultyLabel, formatCount, paperTitle, testErrorText, topicLabel } from "../lib/testText";
+import { questionLang, subjectLang } from "../lib/textLang";
 import { ApiError } from "../services/apiClient";
-import { isAccountNotReady, setTestPaused, submitTest, type HandedIn } from "../services/testsApi";
+import { fetchAttempt, isAccountNotReady, isNotYours, setTestPaused, submitTest, type HandedIn } from "../services/testsApi";
 
 /**
  * Refusals that no amount of resending changes: out of time, or a paper that
@@ -46,26 +54,6 @@ function isFinalRefusal(cause: unknown): boolean {
   if (isAccountNotReady(cause)) return false;
   return cause.code === "time-expired" || cause.status === 403 || cause.status === 404;
 }
-
-/**
- * Another hand-in of this paper is still being marked: one sent before a
- * reload, or from another tab. It can still fail and leave the paper open, so
- * this is not "already handed in", and the paper must not be put down yet.
- */
-function isStillMarking(cause: unknown): boolean {
-  return cause instanceof ApiError && cause.code === "submission-in-progress";
-}
-
-/**
- * How often a paper that is still being marked elsewhere is sent again, and
- * for how long at most. Marking written answers can take a few minutes (the
- * marker is given up to three for each), so the wait covers that; after it
- * the usual "try sending again" is offered, with the paper still here. Each
- * send either finds the other hand-in finished, and so the result, or the
- * paper open again after it failed, and hands it in for real.
- */
-const STILL_MARKING_RETRY_MS = 3000;
-const STILL_MARKING_MAX_WAIT_MS = 4 * 60_000;
 
 /** Words as a teacher would count them: runs of letters or digits, in any script. */
 function wordCount(text: string): number {
@@ -110,7 +98,7 @@ export function ExamPage() {
   const [now, setNow] = useState(() => Date.now());
   // The failure, and whether the timer sent it, rather than a sentence: the
   // sentence is put together when shown, in whatever language the site is in.
-  const [error, setError] = useState<{ cause: unknown; timeUp: boolean } | null>(null);
+  const [error, setError] = useState<{ cause: unknown; timeUp: boolean; noRoom?: boolean } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Set while the paper waits for another hand-in of it to finish marking
@@ -123,6 +111,20 @@ export function ExamPage() {
 
   // Auto-submit and a manual click can race; this makes sure only one wins.
   const submittedRef = useRef(false);
+
+  /*
+   * The account the paper is the student's under, and whether its sign-in has
+   * ended since (signed out in another tab, or ended by the server). The
+   * saved copy is dropped then, on purpose, for shared computers, and the
+   * server takes the paper from nobody else: the page says so at once, keeps
+   * the answers on screen, and offers to sign in again.
+   */
+  const userId = user?.id ?? null;
+  const paperUserRef = useRef(userId);
+  const signInEnded = userId === null && paperUserRef.current !== null;
+  const signInEndedRef = useRef(false);
+  const lostSignInRef = useRef(false);
+  const signInEndedBoxRef = useRef<HTMLDivElement>(null);
 
   // Whether this page is still open. A paper waiting to be sent again is not
   // sent again once the student has gone elsewhere, minutes later and from a
@@ -171,7 +173,21 @@ export function ExamPage() {
     movedRef.current = false;
     promptRef.current?.focus({ preventScroll: true });
     promptRef.current?.scrollIntoView({ block: "nearest" });
+    // A question too long for the screen is only brought to its end by that,
+    // with its first line still under the pinned bar.
+    const pinned = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    if (promptRef.current && promptRef.current.getBoundingClientRect().top < pinned - 1) {
+      promptRef.current.scrollIntoView({ block: "start" });
+    }
   }, [currentIndex]);
+
+  // The pictures of the next two questions, so that they are there when the
+  // student is, and do not push the answers down as they arrive.
+  useEffect(() => {
+    for (const next of active?.test.questions.slice(currentIndex + 1, currentIndex + 3) ?? []) {
+      if (next.imageUrl) new Image().src = next.imageUrl;
+    }
+  }, [active?.test, currentIndex]);
 
   // The countdown fires once when it reaches zero and then leaves it alone.
   // Without this the timer retries the same failing request on every tick, so a
@@ -180,7 +196,11 @@ export function ExamPage() {
   const autoSubmitRef = useRef(false);
 
   useEffect(() => {
-    const stored = loadActiveTest();
+    // A paper left by a closed tab is taken up only when there is no result
+    // of this tab's own to go on to.
+    const own = loadActiveTest({ ownOnly: true });
+    const due = own ? null : takeResultsDue();
+    const stored = own ?? (due === null ? takeActiveTest() : null);
     // Nothing to sit, so this address is swapped for the builder rather than
     // left in the history: Back from the results of a finished test lands
     // here, and adding a step each time made it a trap that never went further.
@@ -188,7 +208,6 @@ export function ExamPage() {
     // results instead (see markResultsDue below): the year-of-birth step takes
     // the place of every page, and the hand-in itself can be what brings it up.
     if (!stored) {
-      const due = takeResultsDue();
       if (due === null) {
         replaceRoute("/build");
       } else {
@@ -199,7 +218,39 @@ export function ExamPage() {
     setActive(stored);
     setAnswers(stored.answers);
     setCurrentIndex(stored.currentIndex);
+
+    // Sent in before this page was opened (a reload while it was being
+    // marked): what became of it, before the student goes on with a paper
+    // that is already handed in.
+    if (stored.handedInAt === undefined) return;
+    let wanted = true;
+    void findHandIn(() => fetchAttempt(stored.test.id), {
+      wanted: () => wanted && !submittedRef.current,
+      onMarking: () => setStillMarking(true)
+    }).then((found) => {
+      if (found === "marked") showSavedResult(stored.test.id);
+      else if (found === "open") setStillMarking(false);
+    });
+    return () => {
+      wanted = false;
+    };
   }, []);
+
+  // Says that the paper is open here, so that no other tab offers it.
+  const testId = active?.test.id;
+  useEffect(() => (testId === undefined ? undefined : holdPaper(testId)), [testId]);
+
+  /** On to the saved result of a paper that turns out to be marked already. */
+  function showSavedResult(attemptId: string) {
+    closedRef.current = true;
+    clearActiveTest(attemptId);
+    if (mountedRef.current) {
+      forgetResultsDue();
+      replaceRoute(`/results/${attemptId}`);
+    } else {
+      markResultsDue(attemptId);
+    }
+  }
 
   // Keep the saved progress in step with the answers and the question on
   // screen, so a refresh resumes exactly where the student was.
@@ -226,7 +277,10 @@ export function ExamPage() {
    * made again without the two drifting apart.
    */
   const [pausing, setPausing] = useState(false);
-  const [pauseError, setPauseError] = useState<"pause" | "resume" | null>(null);
+  const [pauseError, setPauseError] = useState<"exam.pauseFailed" | "exam.resumeFailed" | "exam.resumeUnknown" | null>(
+    null
+  );
+  const pauseErrorRef = useRef<HTMLParagraphElement>(null);
   const resumeRef = useRef<HTMLButtonElement>(null);
   const resumedRef = useRef(false);
 
@@ -249,12 +303,40 @@ export function ExamPage() {
       setNow(at);
       resumedRef.current = !state.paused;
       setActive((current) => (current ? { ...current, ...clock } : current));
-    } catch {
-      setPauseError(pause ? "pause" : "resume");
+    } catch (cause) {
+      if (submittedRef.current) return;
+      const code = cause instanceof ApiError ? cause.code : null;
+
+      // Handed in from another tab meanwhile: on to its result, as Finish does.
+      if (code === "already-submitted") {
+        submittedRef.current = true;
+        showSavedResult(active.test.id);
+        return;
+      }
+
+      // A paper that is gone, or not this student's. Not one whose time has
+      // run out: Pause is refused in the last moments of a paper that can
+      // still be handed in.
+      if (isFinalRefusal(cause) && code !== "time-expired" && !signInEndedRef.current) {
+        submittedRef.current = true;
+        closedRef.current = true;
+        clearActiveTest(active.test.id);
+        setActive((current) => (current ? { ...current, pausedAt: undefined } : current));
+        setDead(true);
+        setError({ cause, timeUp: false });
+        return;
+      }
+
+      setPauseError(pause ? "exam.pauseFailed" : pauseSurelyStands(cause) ? "exam.resumeFailed" : "exam.resumeUnknown");
     } finally {
       setPausing(false);
     }
   }
+
+  // The bar with Pause is always on screen; the message, above the paper, is not.
+  useEffect(() => {
+    if (pauseError) pauseErrorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [pauseError]);
 
   // The button that was pressed goes away with the page it was on, so focus
   // goes to what the student needs next: Resume, and then the question.
@@ -269,6 +351,13 @@ export function ExamPage() {
   const handleSubmit = useCallback(
     async (reason: "manual" | "time-up") => {
       if (!active || submittedRef.current) return;
+
+      // Sent now it would only be refused as somebody else's.
+      if (signInEndedRef.current) {
+        signInEndedBoxRef.current?.scrollIntoView({ block: "center" });
+        return;
+      }
+
       submittedRef.current = true;
       setSubmitting(true);
       setError(null);
@@ -358,14 +447,15 @@ export function ExamPage() {
         // answer puts the paper down; "still being marked" never does, since
         // that hand-in can still fail (see isStillMarking).
         if (code === "already-submitted") {
-          closedRef.current = true;
-          clearActiveTest(active.test.id);
-          if (mountedRef.current) {
-            forgetResultsDue();
-            replaceRoute(`/results/${active.test.id}`);
-          } else {
-            markResultsDue(active.test.id);
-          }
+          showSavedResult(active.test.id);
+          return;
+        }
+
+        // The sign-in ended as the paper was going, so it went as nobody's.
+        // The box about that says what to do.
+        if (peekIdentity().userId === null && paperUserRef.current !== null && isNotYours(cause)) {
+          submittedRef.current = false;
+          setSubmitting(false);
           return;
         }
 
@@ -387,11 +477,39 @@ export function ExamPage() {
         // losing the paper to a dropped connection.
         submittedRef.current = false;
         setSubmitting(false);
-        setError({ cause, timeUp: reason === "time-up" });
+        setError({ cause, timeUp: reason === "time-up", noRoom: hasNoRoomFor(active.test.id) });
       }
     },
     [active, answers]
   );
+
+  // The sign-in ending, and the same account coming back (signed in again in
+  // another tab): the paper is saved again, and sent if its time is up.
+  useEffect(() => {
+    signInEndedRef.current = signInEnded;
+    if (signInEnded) {
+      lostSignInRef.current = true;
+      setFinishOpen(false);
+      // At the top of the paper, which the student may have scrolled past.
+      signInEndedBoxRef.current?.scrollIntoView({ block: "center" });
+      return;
+    }
+    if (userId === null) return;
+
+    const cameBack = lostSignInRef.current && paperUserRef.current === userId;
+    if (paperUserRef.current === null) paperUserRef.current = userId;
+    lostSignInRef.current = false;
+    if (!cameBack || !active || closedRef.current) return;
+
+    try {
+      saveActiveTest({ ...active, answers, currentIndex });
+    } catch {
+      // As for progress: it only costs resuming after a refresh.
+    }
+    setError(null);
+    autoSubmitRef.current = false;
+    // Only when the account changes; the paper is read as it stands then.
+  }, [userId, signInEnded]);
 
   // Drive the countdown off wall-clock time, so a backgrounded tab that stops
   // firing intervals still shows the right remaining time when it wakes up.
@@ -458,7 +576,8 @@ export function ExamPage() {
       left: Math.max(0, Math.min(centred, strip.scrollWidth - strip.clientWidth)),
       behavior: still ? "auto" : "smooth"
     });
-  }, [currentIndex]);
+    // Paused, the strip is not on the page, and it comes back at its start.
+  }, [currentIndex, paused]);
 
   // A reload or a closed tab: the browser asks, in its own words. Leaving for
   // another page of the app never unloads it, so that is the guard's below.
@@ -482,6 +601,8 @@ export function ExamPage() {
   const leaveText =
     active === null
       ? null
+      : signInEnded
+      ? t("exam.leaveConfirmEnded")
       : user
         ? t(timed ? "exam.leaveConfirmTimed" : "exam.leaveConfirm")
         : t(timed ? "exam.leaveConfirmGuestTimed" : "exam.leaveConfirmGuest");
@@ -538,18 +659,30 @@ export function ExamPage() {
     setCurrentIndex(next);
   }
 
+  // Closed while the paper is on its way too, and once the time is up: what
+  // was changed then looked counted, but the paper had already been read.
+  // Open again when a send fails before the end.
+  const timeUp = secondsLeft !== null && secondsLeft <= 0;
+  const locked = dead || submitting || stillMarking || pausing || timeUp;
+
+  // Said once by a screen reader, as five minutes and one minute are left.
+  const minutesLeft =
+    secondsLeft === null || paused || dead
+      ? undefined
+      : [5, 1].find((minutes) => secondsLeft <= minutes * 60 && secondsLeft > minutes * 60 - 10);
+
   // A paper the server has refused is closed: its answers can no longer
   // change, and Finish is gone (see below). It stayed editable, so a student
   // could keep answering and press Finish, be asked "Submit anyway?", and then
   // see nothing happen at all.
   function setAnswer(value: string) {
-    if (dead) return;
+    if (locked) return;
     setAnswers((current) => ({ ...current, [question.id]: value }));
   }
 
   /** Ticks or unticks one option of a question with more than one right answer. */
   function toggleOption(option: string) {
-    if (dead) return;
+    if (locked) return;
     setAnswers((current) => {
       const chosen = decodeAnswerSet(current[question.id] ?? "");
       const next = chosen.includes(option) ? chosen.filter((item) => item !== option) : [...chosen, option];
@@ -683,7 +816,7 @@ export function ExamPage() {
             // Busy rather than disabled, which would drop the keyboard's focus.
             aria-disabled={pausing || submitting || undefined}
           >
-            {t("exam.pause")}
+            {t(pausing ? "exam.pausing" : "exam.pause")}
           </button>
         )}
 
@@ -700,10 +833,26 @@ export function ExamPage() {
       </div>
 
       {pauseError && (
-        <p className="error-banner" role="alert">
-          {t(pauseError === "pause" ? "exam.pauseFailed" : "exam.resumeFailed")}
+        <p className="error-banner" role="alert" ref={pauseErrorRef}>
+          {t(pauseError)}
         </p>
       )}
+
+      {signInEnded && !dead && (
+        <div className="error-banner exam-error" role="alert" ref={signInEndedBoxRef}>
+          <span>{t("exam.signInEnded")}</span>
+          <SignInToFinishButton
+            paper={{ ...active, answers, currentIndex }}
+            onLeave={() => {
+              closedRef.current = true;
+            }}
+          />
+        </div>
+      )}
+
+      <p className="visually-hidden" role="status">
+        {minutesLeft !== undefined && tn("exam.minutesLeft", minutesLeft)}
+      </p>
 
       {/* While the clock stands still the paper is put away: the time left is
           for answering, so it cannot be answered without using any. */}
@@ -718,17 +867,21 @@ export function ExamPage() {
             onClick={() => void changePause(false)}
             aria-disabled={pausing || undefined}
           >
-            {t("exam.unpause")}
+            {t(pausing ? "exam.unpausing" : "exam.unpause")}
           </button>
         </section>
       ) : (
       <>
       {active.short && (
         <p className="warning-banner">
-          {fill(t("exam.short"), {
-            questions: tn("count.questions", questions.length),
-            requested: String(active.requestedCount)
-          })}
+          {active.test.studentTestId
+            ? tn("exam.shortStudent", active.requestedCount - questions.length, {
+                questions: tn("count.questions", questions.length)
+              })
+            : fill(t("exam.short"), {
+                questions: tn("count.questions", questions.length),
+                requested: String(active.requestedCount)
+              })}
         </p>
       )}
 
@@ -748,6 +901,7 @@ export function ExamPage() {
               (answers[item.id] ?? "").trim().length > 0 ? "answered" : ""
             }`}
             onClick={() => goToQuestion(index)}
+            aria-current={index === currentIndex ? "step" : undefined}
             aria-label={fill(
               t((answers[item.id] ?? "").trim().length > 0 ? "exam.dotAnswered" : "exam.dotUnanswered"),
               { n: String(index + 1) }
@@ -768,7 +922,7 @@ export function ExamPage() {
               ? fill(t("exam.passageOne"), { n: String(passageRun.first) })
               : fill(t("exam.passageRange"), { first: String(passageRun.first), last: String(passageRun.last) })}
           </p>
-          <h2 className="passage-title" id="passage-title">
+          <h2 className="passage-title" id="passage-title" lang={subjectLang(question.subjectId)}>
             {passage.title}
           </h2>
           {/* Its own scroll, so a long text never pushes the question away. */}
@@ -784,8 +938,11 @@ export function ExamPage() {
           <div
             className={`passage-body${passageOpen ? "" : " is-collapsed"}`}
             id="passage-body"
+            // Its own for each text, or the next one opens where this was scrolled to.
+            key={passage.id}
             tabIndex={0}
             aria-label={passage.title}
+            lang={subjectLang(question.subjectId)}
           >
             <PassageText body={passage.body} />
           </div>
@@ -811,16 +968,18 @@ export function ExamPage() {
           <span className="visually-hidden">
             {fill(t("exam.questionNumber"), { n: String(currentIndex + 1), total: String(questions.length) })}
           </span>
-          <PromptText prompt={question.prompt} part="lead" />
+          <PromptText prompt={question.prompt} part="lead" subjectId={question.subjectId} lang={questionLang(question.subjectId, question.prompt, language)} />
         </h2>
 
         {/* Numbered statements ("1) ... 2) ...") that the options refer to by
             number, set out as a list under the question. On one line with the
             question they read as if they were the options. */}
-        <PromptText prompt={question.prompt} part="statements" />
+        <PromptText prompt={question.prompt} part="statements" subjectId={question.subjectId} lang={questionLang(question.subjectId, question.prompt, language)} />
 
         {question.imageUrl && (
-          <img className="question-image" src={question.imageUrl} alt={t("exam.diagram")} />
+          <div className="question-image-box">
+            <QuestionImage key={question.id} src={question.imageUrl} />
+          </div>
         )}
 
         {question.type === "multiple-select" ? (
@@ -834,13 +993,13 @@ export function ExamPage() {
                 <input
                   type="checkbox"
                   checked={chosenOptions.includes(option)}
-                  disabled={dead}
+                  disabled={locked}
                   onChange={() => toggleOption(option)}
                 />
                 <span className="option-letter option-box" aria-hidden="true">
                   {chosenOptions.includes(option) ? "✓" : String.fromCharCode(65 + index)}
                 </span>
-                <span className="option-text">
+                <span className="option-text" lang={questionLang(question.subjectId, option, language)}>
                   <span className="visually-hidden">{String.fromCharCode(65 + index)}. </span>
                   <MathText text={option} subjectId={question.subjectId} />
                 </span>
@@ -848,7 +1007,8 @@ export function ExamPage() {
             ))}
           </fieldset>
         ) : question.type === "multiple-choice" ? (
-          <div className="option-list">
+          <fieldset className="option-list option-list-multi">
+            <legend className="visually-hidden">{t("exam.options")}</legend>
             {question.options.map((option, index) => (
               <label
                 // Keyed by position, not text: two options that read the same
@@ -861,23 +1021,23 @@ export function ExamPage() {
                   type="radio"
                   name={`question-${question.id}`}
                   checked={answers[question.id] === option}
-                  disabled={dead}
+                  disabled={locked}
                   onChange={() => setAnswer(option)}
                 />
                 <span className="option-letter">{String.fromCharCode(65 + index)}</span>
-                <span className="option-text">
+                <span className="option-text" lang={questionLang(question.subjectId, option, language)}>
                   <MathText text={option} subjectId={question.subjectId} />
                 </span>
               </label>
             ))}
-          </div>
+          </fieldset>
         ) : question.type === "open-ended" ? (
           <div className="form-field">
             <label className="short-answer written-answer">
               {t("exam.yourAnswer")}
               <textarea
                 value={written}
-                disabled={dead}
+                disabled={locked}
                 maxLength={writtenAnswerMaxLength}
                 onChange={(event) => setWrittenAnswer(event.currentTarget.value)}
                 onPaste={(event) => noteIfCut(event.currentTarget, event.clipboardData.getData("text"))}
@@ -924,15 +1084,20 @@ export function ExamPage() {
             <input
               type="text"
               value={answers[question.id] ?? ""}
-              disabled={dead}
+              disabled={locked}
               onChange={(event) => setAnswer(event.target.value)}
               placeholder={t("exam.shortPlaceholder")}
               autoComplete="off"
+              // A phone would "correct" an answer to another word, or curl its apostrophe.
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
               // The API refuses any answer longer than this, short ones too,
               // and refuses the whole paper with it: one long paste here made
               // every send fail with no hint of which answer was at fault.
               maxLength={writtenAnswerMaxLength}
             />
+            {question.subjectId === "math" && <span className="field-hint">{t("exam.numberIsEnough")}</span>}
           </label>
         )}
       </section>
@@ -940,6 +1105,12 @@ export function ExamPage() {
 
       {/* A status rather than an alert: nothing has gone wrong, and the paper
           is sent again on its own. */}
+      {timeUp && submitting && !stillMarking && (
+        <p className="warning-banner" role="status">
+          {t("exam.timeUpSending")}
+        </p>
+      )}
+
       {stillMarking && (
         <p className="warning-banner" role="status" ref={stillMarkingRef}>
           {t("exam.stillMarking")}
@@ -948,7 +1119,10 @@ export function ExamPage() {
 
       {errorText && (
         <div className="error-banner exam-error" role="alert" ref={errorRef}>
-          <span>{errorText}</span>
+          <span>
+            {errorText}
+            {error?.noRoom && ` ${t("exam.noRoom")}`}
+          </span>
           {dead ? (
             // This paper is finished with, one way or another. Offering to send
             // it again would be offering something that cannot happen.
@@ -965,7 +1139,7 @@ export function ExamPage() {
               {/* A session the server no longer accepts: sending again cannot
                   work until the student signs in again, and this keeps the
                   paper through that. */}
-              {error?.cause instanceof ApiError && error.cause.status === 401 && (
+              {!signInEnded && error?.cause instanceof ApiError && error.cause.status === 401 && (
                 <SignInToFinishButton
                   paper={{ ...active, answers, currentIndex }}
                   onLeave={() => {

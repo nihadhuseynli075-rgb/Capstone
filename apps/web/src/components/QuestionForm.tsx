@@ -21,8 +21,13 @@ import {
   topicIdFor
 } from "@grade9/shared";
 import { adminLanguageNames, adminText } from "./adminText";
+import { PassagesNote } from "./PassagesNote";
+import { oldTranslatedAnswers, type PassagesState } from "../features/admin/questionLists";
+import { fill } from "../features/friends/fill";
 import { uploadQuestionImage } from "../services/adminApi";
 import { ApiError } from "../services/apiClient";
+import { MAX_SOURCE_BYTES, PhotoError } from "../features/profile/preparePhoto";
+import { prepareQuestionPicture } from "../services/questionPicture";
 
 /**
  * Every question on a DIM paper has five options, A to E, so the form offers
@@ -42,8 +47,7 @@ function emptyOptions(): string[] {
   return paddedOptions([]);
 }
 
-/** The largest diagram the API stores, so a bigger one is turned away before it is sent. */
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const IMAGE_TOO_BIG = "Images must be 15 MB or smaller.";
 
 /** The Supabase project's origin, as the browser is told it, or null without one. */
 const SUPABASE_ORIGIN = (() => {
@@ -247,11 +251,16 @@ export const QuestionForm = forwardRef(function QuestionForm(
     onEdited,
     onSessionEnded,
     inlinePictures = false,
-    passages = []
+    passages = [],
+    passagesState = "ready",
+    onRetryPassages
   }: {
     initial: BankQuestion | null;
     /** The bank's reading passages, for the "About a passage" choice. */
     passages?: Passage[];
+    /** Whether those have been read, so a failed reading is not shown as a bank without any. */
+    passagesState?: PassagesState;
+    onRetryPassages?: () => void;
     /** Only used when there is no `initial`. */
     carryOver?: QuestionCarryOver | null;
     /** Whether a picture may be kept in the question itself: only while no Supabase storage is connected. */
@@ -279,11 +288,12 @@ export const QuestionForm = forwardRef(function QuestionForm(
   const [type, setType] = useState<QuestionType>(initial?.type ?? "multiple-choice");
   const [prompt, setPrompt] = useState(initial?.prompt ?? "");
   const [options, setOptions] = useState<string[]>(() => paddedOptions(initial?.options ?? []));
-  // -1 is "none marked yet". A draft whose answer is not one of its options
+  // -1 is "none marked yet", as in a new question: with A marked from the
+  // start, an admin who forgot to choose saved A as the right answer. A draft whose answer is not one of its options
   // (often none have been typed) used to open with A marked, and saving after
   // typing the options stored A as the answer without anyone choosing it.
   const [correctIndex, setCorrectIndex] = useState(() =>
-    initial ? initial.options.indexOf(initial.correctAnswer) : 0
+    initial ? initial.options.indexOf(initial.correctAnswer) : -1
   );
   /** The answer a draft arrived with when it matches no option, shown so the right one can be marked. */
   const unmatchedAnswer =
@@ -380,6 +390,14 @@ export const QuestionForm = forwardRef(function QuestionForm(
   // stays listed, to be changed, rather than vanishing from the box.
   const subjectPassages = passages.filter((passage) => passage.subjectId === subjectId || passage.id === passageId);
 
+  // A subject has its own topics, so one that is not the new subject's is
+  // emptied: left there, an English question was saved under Algebra.
+  function changeSubject(next: string) {
+    setSubjectId(next);
+    const topics = subjects.find((subject) => subject.id === next)?.topics ?? [];
+    if (!topics.some((topic) => topic.id === topicIdFor(topicId, topics))) setTopicId("");
+  }
+
   function toggleCorrectSlot(slot: number) {
     setCorrectSlots((current) =>
       current.includes(slot) ? current.filter((item) => item !== slot) : [...current, slot].sort((a, b) => a - b)
@@ -451,7 +469,7 @@ export const QuestionForm = forwardRef(function QuestionForm(
     input.value = "";
     if (!file) return;
 
-    // Checked here, before anything is sent: a file over the limit used to
+    // Checked here, before it is made smaller and sent: a file over the limit used to
     // come back as a bare "request entity too large", and one that is not a
     // picture as "That upload is not valid.". The API checks both again,
     // and what the file really is.
@@ -460,8 +478,8 @@ export const QuestionForm = forwardRef(function QuestionForm(
       return;
     }
 
-    if (file.size > MAX_IMAGE_BYTES) {
-      choosePicture({ file, state: "failed", message: "Images must be 2 MB or smaller.", canRetry: false });
+    if (file.size > MAX_SOURCE_BYTES) {
+      choosePicture({ file, state: "failed", message: IMAGE_TOO_BIG, canRetry: false });
       return;
     }
 
@@ -502,7 +520,8 @@ export const QuestionForm = forwardRef(function QuestionForm(
     const thisUpload = uploadCount.current;
 
     try {
-      const url = await uploadQuestionImage(file);
+      // Redrawn first: smaller, and without the place and camera a photo's file names.
+      const url = await uploadQuestionImage(await prepareQuestionPicture(file));
       if (thisUpload !== uploadCount.current) return;
       setImageUrl(url);
       changeChosen(null);
@@ -512,6 +531,12 @@ export const QuestionForm = forwardRef(function QuestionForm(
       if (cause instanceof ApiError && cause.status === 401) {
         changeChosen({ file, state: "waiting-for-sign-in", thenSave });
         onSessionEnded?.();
+        return;
+      }
+      if (cause instanceof PhotoError) {
+        const message =
+          cause.problem === "too-large" ? IMAGE_TOO_BIG : "That picture could not be read. Choose a PNG, JPG or WebP picture.";
+        changeChosen({ file, state: "failed", message, canRetry: false });
         return;
       }
       // The API turns the same file away every time; a dropped connection or
@@ -673,6 +698,18 @@ export const QuestionForm = forwardRef(function QuestionForm(
       return;
     }
 
+    // Last, once nothing else stops the save, so it is asked only once.
+    const old = initial
+      ? oldTranslatedAnswers(initial, { type, correctAnswer: shortAnswer, translations: builtTranslations })
+      : [];
+    if (old.length > 0) {
+      const answers = old.map(({ language, answer }) => `${adminLanguageNames[language]} "${answer}"`).join(", ");
+      if (!window.confirm(fill(adminText.translationOldAnswer, { answers }))) {
+        fail(fill(adminText.translationOldAnswerStop, { answers }), null);
+        return;
+      }
+    }
+
     onSubmit({
       subjectId,
       // What was typed may be a topic's name rather than its id.
@@ -717,7 +754,7 @@ export const QuestionForm = forwardRef(function QuestionForm(
           <div className="form-row question-form-meta">
               <label>
                 Subject
-                <select value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>
+                <select value={subjectId} onChange={(event) => changeSubject(event.target.value)}>
                   {subjects.map((subject) => (
                     <option key={subject.id} value={subject.id}>
                       {subject.name}
@@ -790,9 +827,12 @@ export const QuestionForm = forwardRef(function QuestionForm(
                     {passage.title}
                   </option>
                 ))}
+                {passageId && passagesState !== "ready" && !subjectPassages.some((passage) => passage.id === passageId) && (
+                  <option value={passageId}>The passage it is about now</option>
+                )}
               </select>
               <span className="field-hint">
-                {subjectPassages.length === 0
+                {subjectPassages.length === 0 && passagesState === "ready"
                   ? "No passages for this subject yet. Add one under the Passages tab."
                   : "Students see the passage beside the question, and its questions come one after another."}
               </span>
@@ -803,6 +843,7 @@ export const QuestionForm = forwardRef(function QuestionForm(
                 Place among its questions
                 <input
                   type="number"
+                  onWheel={(event) => event.currentTarget.blur()}
                   min={1}
                   max={1000}
                   value={passageOrder}
@@ -813,6 +854,8 @@ export const QuestionForm = forwardRef(function QuestionForm(
               </label>
             )}
           </div>
+
+          <PassagesNote state={passagesState} onRetry={() => onRetryPassages?.()} />
 
           <div className="image-field">
             <label>
@@ -1027,6 +1070,7 @@ export const QuestionForm = forwardRef(function QuestionForm(
               Marks
               <input
                 type="number"
+                onWheel={(event) => event.currentTarget.blur()}
                 min={markLimits.min}
                 max={markLimits.max}
                 data-field="marks"
@@ -1078,6 +1122,7 @@ export const QuestionForm = forwardRef(function QuestionForm(
             Paper year
             <input
               type="number"
+              onWheel={(event) => event.currentTarget.blur()}
               // The limits the API holds the year to, from the shared package
               // rather than a copy that could drift from it.
               min={paperYearLimits.min}

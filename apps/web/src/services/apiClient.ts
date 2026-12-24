@@ -58,6 +58,16 @@ function tokenSubject(token: string | undefined): string | null {
 }
 
 /**
+ * How long a request may go without an answer. A server that takes a request
+ * and never answers left the page on "Marking..." or "Loading..." for good.
+ * Waking the server up can take a minute, so the ordinary limit is longer
+ * than that; whatever waits for the AI (marking, explaining, writing
+ * questions) may take several.
+ */
+const REQUEST_TIMEOUT_MS = 90_000;
+export const AI_REQUEST_TIMEOUT_MS = 5 * 60_000;
+
+/**
  * Single place the browser talks to the API.
  *
  * Server error messages are written to be shown to a person, so they are read
@@ -66,7 +76,7 @@ function tokenSubject(token: string | undefined): string | null {
  */
 export async function apiRequest<T>(
   path: string,
-  options: { method?: string; body?: unknown; token?: string } = {}
+  options: { method?: string; body?: unknown; token?: string; timeoutMs?: number } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -75,22 +85,29 @@ export async function apiRequest<T>(
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
 
   let response: Response;
+  let text: string;
+
+  // Over the body too: it can stop half way as well.
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
 
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body)
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: waiting.signal
     });
+    text = await response.text();
   } catch {
     // The hint about starting the API is for a developer, so it goes to the
     // console. Students saw it on the page, in English beside a translated
     // "Try again". Pages word this failure by its status (see errorText).
     console.error(`[api] Could not reach the API at ${API_BASE_URL}. Is it running? Start it with "npm run dev".`);
     throw new ApiError("Could not reach the server. Check your internet connection and try again.", 0);
+  } finally {
+    clearTimeout(timer);
   }
-
-  const text = await response.text();
 
   // Anything sitting in front of the API - a proxy, a tunnel, a host's own
   // error page - can answer with HTML. Parsing that throws a SyntaxError which

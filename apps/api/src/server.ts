@@ -177,7 +177,7 @@ app.use((error: BodyError, request: Request, response: Response, _next: NextFunc
   });
 });
 
-app.listen(env.port, () => {
+const server = app.listen(env.port, () => {
   console.log(`ExamPeak API listening on http://localhost:${env.port}`);
 
   if (storageMode === "memory") {
@@ -208,4 +208,13 @@ app.listen(env.port, () => {
       "[api] TRUST_PROXY is 0. Behind a host's proxy (Render, Railway, Fly and the like) set TRUST_PROXY=1, or the admin sign-in, test, AI-marking and friend-request limits treat every visitor as one address and anyone can lock the admin out."
     );
   }
+});
+
+// A host stops the old copy with SIGTERM at every deploy. Stopped at once, a
+// hand-in being saved was cut off between its answers. No new request is taken
+// and the ones under way are finished, for at most 25 seconds: hosts end a
+// process that is still there after 30.
+process.once("SIGTERM", () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 25_000).unref();
 });

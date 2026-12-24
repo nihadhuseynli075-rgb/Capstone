@@ -30,7 +30,8 @@ Student picks subject and topics, or a sector for a full mock, and difficulty
   -> answers and explanations are stripped, then the test is sent
   -> the attempt and its questions are recorded straight away
   -> student answers everything, then submits
-  -> API marks it, saves the answers, returns score + mistakes + explanations
+  -> API marks it, saves the result and its answers in one database step
+     (`complete_attempt`, migration 0022), returns score + mistakes + explanations
   -> history and the personal-best comparison read from past attempts
 ```
 
