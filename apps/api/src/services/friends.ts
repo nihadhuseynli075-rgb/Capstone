@@ -187,6 +187,8 @@ export interface SubmittedTest {
   submittedAt: string;
   /** The topics the paper held. Absent when not known, and then the test counts. */
   topicIds?: string[];
+  /** Whether it came after its time was up (see handedInLate). */
+  late?: boolean;
 }
 
 /**
@@ -201,6 +203,7 @@ export interface SubmittedTest {
  * nobody marked, so it is left out of all four figures, which then agree.
  * So is one with a question the student wrote (see countsForProgress): a
  * one-question test of their own was their "best" and lifted their average.
+ * The same goes for a very short test, and for one handed in late.
  */
 export function summariseProgress(tests: SubmittedTest[]): FriendProgress {
   const scored = tests.filter((test) => isScored(test) && countsForProgress(test));

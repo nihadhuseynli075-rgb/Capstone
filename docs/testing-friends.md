@@ -197,8 +197,9 @@ sees an email address, and nobody sees questions or answers. A request that has
 not been accepted shows none of the figures.
 
 "Best score" is the same test History highlights as your best. "Average" is the
-mean percentage across all finished tests. "Last test" is the day the latest one
-was handed in.
+mean percentage across the tests that count. "Last test" is the day the latest
+of them was handed in. A test with a question a student wrote, with fewer than 5
+questions, or handed in late counts for none of the four; it stays in History.
 
 ## Clean up
 

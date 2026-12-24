@@ -12,7 +12,7 @@ buckets and sign-in all stay in Nihad's Supabase project.
 
 ## Before you start
 
-- Supabase is set up as in the README (the migrations 0001 to 0022 run: a new
+- Supabase is set up as in the README (the migrations 0001 to 0023 run: a new
   project with `supabase/run-all.sql` once, the live one with only the numbered
   files it has not had yet, one at a time and never `run-all.sql` again; and the
   Email provider on). **Do not deploy the

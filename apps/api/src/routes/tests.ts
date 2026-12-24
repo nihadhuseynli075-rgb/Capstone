@@ -25,6 +25,7 @@ import {
   handInLimits,
   maxPapers,
   resolveSettings,
+  shownTime,
   subjectsCovered,
   timeForServed,
   siteLanguages,
@@ -34,6 +35,7 @@ import {
 } from "@grade9/shared";
 import {
   claimAttempts,
+  countHandedIn,
   completeAttempt,
   createAttempt,
   getAttempt,
@@ -315,13 +317,13 @@ testsRouter.post("/generate", async (request, response, next) => {
 });
 
 /**
- * Slack allowed on top of the time limit before a submission is refused.
+ * Slack allowed on top of the time limit before a submission is late.
  *
  * Covers a slow network, a clock that is slightly out, and the second or two
  * between the countdown hitting zero and the request arriving. Anything beyond
- * this is not lag, it is a test that was left open, unless it is a paper
- * already taken in on time being sent again (see admittedOnTime). Shared with
- * the browser, whose resume banner has to agree on when a paper is too late.
+ * this is a paper whose phone was asleep or offline when the time ran out,
+ * unless it is one already taken in on time being sent again (see
+ * admittedOnTime). It is marked, but as late, and counts nowhere.
  */
 const SUBMIT_GRACE_SECONDS = handInLimits.graceSeconds;
 
@@ -343,9 +345,9 @@ const MAX_CLAIMED_SECONDS = 60 * 60 * 6;
  * The time limit is checked when a hand-in arrives, but marking written
  * answers can take about three minutes, far beyond the minute's grace. If the
  * save then fails, the paper is reopened and the browser sends it again, by
- * now past the limit: refused as out of time, the browser put the paper down
- * and every answer was lost, on a paper handed in on time. So a paper taken in
- * on time is taken again for a while afterwards, as the retry it is. The entry
+ * now past the limit, and it would be marked as late although it was handed in
+ * on time. So a paper taken in on time still is for a while afterwards, as the
+ * retry it is. The entry
  * goes once the paper is saved, and old ones are swept when another is added.
  * Kept in memory, like the limits above, so a restart forgets it.
  */
@@ -556,25 +558,26 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
     const admittedAt = admittedOnTime.get(attempt.id);
     const retryOfOnTime = admittedAt !== undefined && Date.now() - admittedAt < ON_TIME_RETRY_WINDOW_MS;
 
-    if (limitMinutes !== null && elapsedSeconds > limitMinutes * 60 + SUBMIT_GRACE_SECONDS && !retryOfOnTime) {
-      return response.status(409).json({
-        code: "time-expired",
-        message:
-          "The time limit for this test ran out, so it can no longer be submitted. Start a new test to try again."
-      });
-    }
+    // Late: the phone was asleep, offline or on another page when the time ran
+    // out. It used to be refused, and every answer was lost. The page sends the
+    // answers as they were saved at 0:00, when it locks them. That cannot be
+    // proved here, but a late test counts nowhere (see countsForProgress), so
+    // there is nothing to gain by answering on.
+    const late = limitMinutes !== null && elapsedSeconds > limitMinutes * 60 + SUBMIT_GRACE_SECONDS && !retryOfOnTime;
 
     // Never record less time than actually passed, whatever the browser claims,
     // and never much more either: the browser cannot have been open longer
     // than since the paper was generated. The grace covers a database clock a
     // little behind this one. A timed paper is never recorded as taking longer
-    // than its limit, so a five-minute test cannot claim six hours.
+    // than its limit, so a five-minute test cannot claim six hours. A late one
+    // is, with the time measured here: that is what says it is late, whenever
+    // it is read again (see handedInLate).
     const believedSeconds = Math.min(
       Math.max(parsed.data.timeTakenSeconds, elapsedSeconds),
       elapsedSeconds + SUBMIT_GRACE_SECONDS
     );
-    const timeTakenSeconds =
-      limitMinutes === null ? believedSeconds : Math.min(believedSeconds, limitMinutes * 60);
+    const limitSeconds = limitMinutes === null ? Infinity : limitMinutes * 60;
+    const timeTakenSeconds = late ? elapsedSeconds : Math.min(believedSeconds, limitSeconds);
 
     // Nothing has been awaited since the in-flight check above, so no other
     // request can have claimed the paper in between.
@@ -582,7 +585,7 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
 
     // Taken in on time: remembered from the first hand-in, so a run of failed
     // saves cannot stretch the window past that one.
-    if (limitMinutes !== null && !retryOfOnTime) admitOnTime(attempt.id, Date.now());
+    if (limitMinutes !== null && !late && !retryOfOnTime) admitOnTime(attempt.id, Date.now());
 
     try {
       const answers = resolveAnswers(attempt.questions, parsed.data.answers);
@@ -642,7 +645,7 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
         percentage: marked.percentage,
         correctAnswers: marked.correctAnswers,
         incorrectAnswers: marked.incorrectAnswers,
-        timeTakenSeconds,
+        ...(late ? { timeTakenSeconds: limitSeconds, late } : { timeTakenSeconds }),
         topicBreakdown: marked.topicBreakdown,
         reviews: marked.reviews,
         comparison: compareToPrevious(
@@ -651,7 +654,8 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
             totalMarks: marked.totalMarks,
             totalQuestions: marked.totalQuestions,
             difficultyMode: attempt.settings.difficultyMode,
-            topicIds: attempt.settings.topicIds
+            topicIds: attempt.settings.topicIds,
+            late
           },
           history
         ),
@@ -753,10 +757,19 @@ for (const action of ["pause", "resume"] as const) {
  * Anyone holding a guest key can claim it, which is the same trust level the
  * rest of the student endpoints already run on: the key is the credential. An
  * account's id is not a guest key, so it can never be claimed from.
+ *
+ * On a shared computer they can be somebody else's, so the page asks first
+ * when any were handed in: "/claim/count" says how many, behind the same
+ * checks, and moves nothing. `onlyOpen` names the tests still open in the
+ * browser, which go on as the account's without being asked about.
  */
-testsRouter.post("/claim", async (request, response, next) => {
+testsRouter.post(["/claim", "/claim/count"], async (request, response, next) => {
   const parsed = z
-    .object({ studentKey: studentKeySchema, guestKey: studentKeySchema })
+    .object({
+      studentKey: studentKeySchema,
+      guestKey: studentKeySchema,
+      onlyOpen: z.array(z.string().max(64)).max(200).optional()
+    })
     .safeParse(request.body);
 
   if (!parsed.success) {
@@ -781,7 +794,11 @@ testsRouter.post("/claim", async (request, response, next) => {
       });
     }
 
-    const claimed = await claimAttempts(parsed.data.guestKey, parsed.data.studentKey);
+    if (request.path.endsWith("/count")) {
+      return response.json({ handedIn: await countHandedIn(parsed.data.guestKey) });
+    }
+
+    const claimed = await claimAttempts(parsed.data.guestKey, parsed.data.studentKey, parsed.data.onlyOpen);
     response.json({ claimed });
   } catch (error) {
     next(error);
@@ -865,7 +882,11 @@ testsRouter.get("/attempts/:attemptId", async (request, response, next) => {
         attempt.questions.reduce((sum, question) => sum + question.marks, 0),
       totalQuestions: attempt.totalQuestions ?? attempt.questions.length,
       percentage: attempt.percentage ?? 0,
-      timeTakenSeconds: attempt.timeTakenSeconds ?? 0,
+      ...shownTime({
+        timeLimitMinutes: attempt.settings.timeLimitMinutes,
+        timeTakenSeconds: attempt.timeTakenSeconds ?? 0,
+        submittedAt: attempt.submittedAt
+      }),
       submittedAt: attempt.submittedAt,
       reviews: attempt.questions.map((question) => ({
         questionId: question.questionId ?? `position-${question.position}`,
@@ -1163,7 +1184,9 @@ testsRouter.post("/:attemptId/explain", async (request, response, next) => {
         return response.status(422).json({ code: "ai-declined", message: "That could not be answered here." });
       }
       kept = { question: ask, reply: explained.reply };
-      response.json({ reply: explained.reply });
+      // How much of the exchange the AI was given: fewer replies than the page
+      // shows after a restart, and the page then says so.
+      response.json({ reply: explained.reply, earlier: claim.slot.turns.length });
     } catch (error) {
       // Nothing was paid for, so nothing is counted: an hour of the service
       // being down used up the student's allowance and the day's. The

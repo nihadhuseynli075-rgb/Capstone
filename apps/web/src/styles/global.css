@@ -934,6 +934,11 @@ button:focus-visible {
   min-height: 238px;
 }
 
+/* Its author removed the picture: only that line is left (QuestionImage). */
+.question-image-box:has(> .panel-hint) {
+  min-height: 0;
+}
+
 .option-list {
   display: flex;
   flex-direction: column;

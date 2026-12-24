@@ -19,7 +19,7 @@ import { PhotoError } from "../features/profile/preparePhoto";
 import { needsSignInAgain } from "../features/profile/profileText";
 import { picksAgain, type Picks } from "../features/studentTests/bankPicks";
 import { StudentTestErrorBanner } from "../features/studentTests/StudentTestLists";
-import { findTestDraft, forgetTestDraft, keepTestDraft } from "../features/studentTests/testDraft";
+import { findTestDraft, forgetTestDraft, keepTestDraft, type KeptTestDraft } from "../features/studentTests/testDraft";
 import { useLanguage, type Language, type TranslationKey } from "../lib/i18n";
 import { difficultyLabel, subjectLabel, topicLabel } from "../lib/testText";
 import { questionLang } from "../lib/textLang";
@@ -196,7 +196,9 @@ function TestMaker({ account }: { account: string | null }) {
   // The id a new test is saved under, the same on every try (see saveStudentTest).
   const newId = useRef<string>(crypto.randomUUID());
   // The version that was opened, and how much text it held.
-  const opened = useRef<{ updatedAt?: string; textLength: number }>({ textLength: 0 });
+  const opened = useRef<KeptTestDraft["opened"]>({ textLength: 0 });
+  // An admin took it off the public list: it can be for friends only until they allow it again.
+  const [takenDown, setTakenDown] = useState(false);
   const [baseline, setBaseline] = useState<string | null>(null);
 
   // Left while it is saving, the page must not take the student anywhere when the answer comes.
@@ -248,6 +250,7 @@ function TestMaker({ account }: { account: string | null }) {
       setBaseline(kept.baseline);
       newId.current = kept.newId;
       opened.current = kept.opened;
+      setTakenDown(kept.opened.takenDown === true);
       setSaveError(null);
       setLoaded(true);
       // A moment later: in development React runs an effect twice, and the second has to find it too.
@@ -279,7 +282,12 @@ function TestMaker({ account }: { account: string | null }) {
           minutes: test.timeLimitMinutes ?? 20,
           items: test.items.map((item) => (item.kind === "own" ? fromOwn(item) : item.questionId))
         });
-        opened.current = { updatedAt: test.updatedAt, textLength: studentTestTextLength(test) };
+        opened.current = {
+          updatedAt: test.updatedAt,
+          textLength: studentTestTextLength(test),
+          takenDown: Boolean(test.takenDownAt)
+        };
+        setTakenDown(Boolean(test.takenDownAt));
         setPicks(mine.picks);
         picksIn.current = language;
         setLoaded(true);
@@ -420,7 +428,11 @@ function TestMaker({ account }: { account: string | null }) {
   }
 
   function remove(item: EditorItem) {
-    if (item.kind === "own" && hasWork(item.own) && !window.confirm(t("maker.removeConfirm"))) return;
+    if (item.kind === "own" && hasWork(item.own)) {
+      // A picture goes for those who have taken the test too; a new test nobody has.
+      const picture = editingId && item.own.imageUrl ? ` ${t("maker.removeConfirmPicture")}` : "";
+      if (!window.confirm(t("maker.removeConfirm") + picture)) return;
+    }
     setItems((current) => current.filter((other) => other.key !== item.key));
   }
 
@@ -470,6 +482,11 @@ function TestMaker({ account }: { account: string | null }) {
     } catch (cause) {
       setSaveError(cause);
       setSaving(false);
+      if (cause instanceof ApiError && cause.code === "taken-down") {
+        opened.current.takenDown = true;
+        setTakenDown(true);
+        setVisibility("friends");
+      }
     }
   }
 
@@ -574,12 +591,14 @@ function TestMaker({ account }: { account: string | null }) {
 
         <fieldset className="maker-who">
           <legend>{t("maker.whoTitle")}</legend>
+          {takenDown && <p className="warning-banner">{t("mytests.takenDown")}</p>}
           {(["friends", "public"] as TestVisibility[]).map((choice) => (
             <label key={choice} className={`maker-who-option${visibility === choice ? " selected" : ""}`}>
               <input
                 type="radio"
                 name="visibility"
                 checked={visibility === choice}
+                disabled={takenDown && choice === "public"}
                 onChange={() => setVisibility(choice)}
               />
               <span>
@@ -688,7 +707,7 @@ function TestMaker({ account }: { account: string | null }) {
         </p>
       )}
       {saveError !== null && <StudentTestErrorBanner cause={saveError} />}
-      {saveError instanceof ApiError && saveError.code === "changed" && (
+      {saveError instanceof ApiError && (saveError.code === "changed" || saveError.code === "taken-down") && (
         <div className="maker-add">
           <button type="button" className="ghost-button" disabled={saving} onClick={() => void save(true)}>
             {t("maker.saveAnyway")}

@@ -18,6 +18,8 @@ export function studentTestErrorText(cause: unknown, t: Translate): string {
         return t("friendPage.notFriends");
       case "changed":
         return t("maker.changedElsewhere");
+      case "taken-down":
+        return t("mytests.takenDown");
       case "no-questions":
         return t("mytests.error.noQuestions");
       case "too-many-tests":

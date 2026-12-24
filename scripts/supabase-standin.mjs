@@ -332,7 +332,7 @@ const SCHEMA = {
     unique: [["friendships_user_id_friend_id_key", ["user_id", "friend_id"]]]
   },
   // 0020. Tests students made: their own questions and bank picks, as one list.
-  // The last two columns are 0022's, which Postgres works out from the list.
+  // question_count and bank_question_ids are 0022's, which Postgres works out from the list.
   student_tests: {
     columns: {
       id: column("uuid", { notNull: true, default: () => randomUUID() }),
@@ -346,7 +346,9 @@ const SCHEMA = {
       created_at: column("timestamptz", { notNull: true, default: nowIso }),
       updated_at: column("timestamptz", { notNull: true, default: nowIso }),
       question_count: column("int"),
-      bank_question_ids: column("jsonb")
+      bank_question_ids: column("jsonb"),
+      // 0023. Set when an admin takes the test off the public list.
+      taken_down_at: column("timestamptz")
     },
     checks: [
       ["student_tests_title_check", (row) => String(row.title).trim() !== "" && String(row.title).length <= 120],

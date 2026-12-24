@@ -18,7 +18,7 @@ export interface KeptTestDraft {
   editingId: string | null;
   /** The id a new test is saved under. */
   newId: string;
-  opened: { updatedAt?: string; textLength: number };
+  opened: { updatedAt?: string; textLength: number; takenDown?: boolean };
   /** The form as it was opened, and as it was left: JSON, as the page compares them. */
   baseline: string;
   form: string;

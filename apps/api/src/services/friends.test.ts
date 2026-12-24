@@ -247,6 +247,13 @@ describe("summariseProgress", () => {
     assert.equal(progress.best?.score, 8);
   });
 
+  test("a very short test and a late one are in none of the figures friends see", () => {
+    const counted = testWith({ percentage: 80, submittedAt: "2026-12-24T09:00:00+00:00" });
+    const short = testWith({ percentage: 100, totalQuestions: 1, submittedAt: "2026-12-25T09:00:00+00:00" });
+    const late = testWith({ percentage: 100, late: true, submittedAt: "2026-12-26T09:00:00+00:00" });
+    assert.deepEqual(summariseProgress([counted, short, late]), summariseProgress([counted]));
+  });
+
   test("a test where nothing could be marked is not a test taken, nor part of the average", () => {
     // Saved as 0/0 and 0%, it halved this average and counted as a test taken.
     const progress = summariseProgress([

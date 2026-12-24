@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { LanguageSelect, ThemeToggle } from "../components/SiteControls";
+import { TimeUpNotice } from "../components/TimeUpNotice";
 import {
   IconEmail,
   IconFriends,
@@ -25,7 +26,7 @@ import { RegisterPage } from "../features/auth/RegisterPage";
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
 import { SignInUnchecked } from "../features/auth/SignInUnchecked";
 import { currentRoute, signInRoute } from "../features/auth/returnPath";
-import { useHistoryClaim } from "../features/auth/useHistoryClaim";
+import { GuestTestsBanner, useHistoryClaim } from "../features/auth/useHistoryClaim";
 
 import { Avatar } from "../features/profile/Avatar";
 import { ProfileProvider, useProfile } from "../features/profile/ProfileContext";
@@ -392,7 +393,8 @@ function Shell() {
     useRef<HTMLButtonElement>(null);
 
 
-  useHistoryClaim();
+  // Whose the tests are that were taken here without an account, when that is to be asked.
+  const guestTests = useHistoryClaim();
 
   // Every page, including the sign-in pages drawn outside the shell, hands
   // focus to its heading when it is reached by a route change.
@@ -758,6 +760,10 @@ function Shell() {
 
 
       <main className="app-main">
+        {/* Never over an open test: it waits until the exam page is left. */}
+        {guestTests && !isExam && !adminPage && <GuestTestsBanner question={guestTests} />}
+        {/* Nor this: the exam page hands its own paper in. */}
+        {ready && !isExam && !adminPage && <TimeUpNotice userId={user?.id ?? null} path={path} />}
         {/* Said in the site's language while a page that shows maths is being
             fetched, the first time it is opened (see ExamPage above). */}
         <Suspense fallback={<p className="panel-hint" role="status">{t("app.loading")}</p>}>

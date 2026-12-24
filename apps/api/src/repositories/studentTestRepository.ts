@@ -56,6 +56,28 @@ const LIST_COLUMNS =
 type Row = Record<string, unknown>;
 type Answer = { data: unknown; error: { code?: string; message: string } | null };
 
+/** How long a database without the column taken_down_at (0023 not run) is not asked for it again. */
+const MARK_MISSING_MS = 5 * 60 * 1000;
+let askForMarkAt = 0;
+
+/**
+ * Asks with the mark an admin's removal leaves (taken_down_at, migration
+ * 0023), and again without it on a database that has not had 0023 yet, where
+ * no test is marked. Postgres refuses the whole statement over a column it
+ * does not know, so a write that is made again was not made before.
+ */
+async function withMark<T extends Answer>(ask: (marked: boolean) => PromiseLike<T>): Promise<T> {
+  if (Date.now() >= askForMarkAt) {
+    const answer = await ask(true);
+    if (!answer.error || !isMissing(answer.error)) return answer;
+    askForMarkAt = Date.now() + MARK_MISSING_MS;
+  }
+  return ask(false);
+}
+
+/** The columns of a whole test, with the mark where the database has it. */
+const columnsOf = (marked: boolean): string => (marked ? `${COLUMNS}, taken_down_at` : COLUMNS);
+
 /**
  * Rows for a list. A database that has not had migration 0022 yet does not
  * know the two columns, and is asked for the questions instead, as before.
@@ -110,7 +132,8 @@ function toTest(row: Record<string, unknown>): StudentTest {
     timeLimitMinutes: (row.time_limit_minutes ?? null) as number | null,
     items: Array.isArray(row.items) ? (row.items as StudentTestItem[]) : [],
     createdAt: row.created_at as string,
-    updatedAt: row.updated_at as string
+    updatedAt: row.updated_at as string,
+    takenDownAt: (row.taken_down_at ?? null) as string | null
   };
 }
 
@@ -139,7 +162,7 @@ async function summarise(rows: Row[]): Promise<StudentTestSummary[]> {
   return listed.flatMap(({ row, written, bankIds }) => {
     const author = people.get(row.owner_id as string);
     if (!author) return [];
-    const { ownerId: _ownerId, items: _items, updatedAt: _updatedAt, ...shown } = toTest(row);
+    const { ownerId: _ownerId, items: _items, updatedAt: _updatedAt, takenDownAt: _takenDownAt, ...shown } = toTest(row);
     return [{ ...shown, questionCount: written + bankIds.filter((id) => inBank.has(id)).length, author }];
   });
 }
@@ -147,20 +170,24 @@ async function summarise(rows: Row[]): Promise<StudentTestSummary[]> {
 export async function getTest(id: string): Promise<StudentTest | null> {
   // A mangled link is a test that does not exist, not a database error.
   if (!isUuid(id)) return null;
-  const { data, error } = await client().from("student_tests").select(COLUMNS).eq("id", id).maybeSingle();
+  const { data, error } = await withMark((marked) =>
+    client().from("student_tests").select(columnsOf(marked)).eq("id", id).maybeSingle()
+  );
   if (error) throw testsError("load that test", error);
-  return data ? toTest(data) : null;
+  return data ? toTest(data as unknown as Row) : null;
 }
 
 /** The owner's own tests, newest first, questions and all, for editing. */
 export async function listOwnTests(ownerId: string): Promise<StudentTest[]> {
-  const { data, error } = await client()
-    .from("student_tests")
-    .select(COLUMNS)
-    .eq("owner_id", ownerId)
-    .order("created_at", { ascending: false });
+  const { data, error } = await withMark((marked) =>
+    client()
+      .from("student_tests")
+      .select(columnsOf(marked))
+      .eq("owner_id", ownerId)
+      .order("created_at", { ascending: false })
+  );
   if (error) throw testsError("load your tests", error);
-  return (data ?? []).map(toTest);
+  return ((data ?? []) as unknown as Row[]).map(toTest);
 }
 
 /** One person's tests as `viewer` may see them: all of them for a friend, public ones otherwise. */
@@ -224,6 +251,9 @@ export async function createTest(ownerId: string, draft: StudentTestDraft, id?: 
  * Null when the owner has no test with that id (never theirs, or deleted), or
  * when it is no longer the version of `lastSaved` (its updatedAt), if given:
  * asked in the same statement that writes, so nothing can come in between.
+ *
+ * A test an admin took off the public list is never made public here: what was
+ * written is saved, for friends. That is asked in the statement too.
  */
 export async function updateTest(
   ownerId: string,
@@ -232,11 +262,21 @@ export async function updateTest(
   lastSaved?: string
 ): Promise<StudentTest | null> {
   if (!isUuid(id)) return null;
-  let query = client().from("student_tests").update(toRow(draft)).eq("id", id).eq("owner_id", ownerId);
-  if (lastSaved) query = query.eq("updated_at", lastSaved);
-  const { data, error } = await query.select(COLUMNS).maybeSingle();
-  if (error) throw testsError("save the test", error);
-  return data ? toTest(data) : null;
+  const save = async (as: StudentTestDraft, takenDown: boolean): Promise<StudentTest | null> => {
+    const { data, error } = await withMark((marked) => {
+      let query = client().from("student_tests").update(toRow(as)).eq("id", id).eq("owner_id", ownerId);
+      if (lastSaved) query = query.eq("updated_at", lastSaved);
+      if (marked && takenDown) query = query.not("taken_down_at", "is", null);
+      if (marked && as.visibility === "public") query = query.is("taken_down_at", null);
+      return query.select(columnsOf(marked)).maybeSingle();
+    });
+    if (error) throw testsError("save the test", error);
+    return data ? toTest(data as unknown as Row) : null;
+  };
+
+  const saved = await save(draft, false);
+  if (saved || draft.visibility === "friends") return saved;
+  return save({ ...draft, visibility: "friends" }, true);
 }
 
 export async function deleteTest(ownerId: string, id: string): Promise<boolean> {
@@ -251,26 +291,56 @@ export async function deleteTest(ownerId: string, id: string): Promise<boolean> 
   return (data ?? []).length > 0;
 }
 
-/** The admin taking a published test back to friends only, after a report. Null when it is gone. */
-export async function setVisibility(id: string, visibility: TestVisibility): Promise<StudentTest | null> {
+/**
+ * The admin taking a published test back to friends only, after a report, and
+ * marking it so that it is not published again as it was. Null when it is gone.
+ */
+export async function takeDownTest(id: string): Promise<StudentTest | null> {
   if (!isUuid(id)) return null;
-  const { data, error } = await client()
-    .from("student_tests")
-    .update({ visibility })
-    .eq("id", id)
-    .select(COLUMNS)
-    .maybeSingle();
+  const { data, error } = await withMark((marked) =>
+    client()
+      .from("student_tests")
+      .update({ visibility: "friends", ...(marked ? { taken_down_at: new Date().toISOString() } : {}) })
+      .eq("id", id)
+      .select(columnsOf(marked))
+      .maybeSingle()
+  );
   if (error) throw testsError("change who can see the test", error);
-  return data ? toTest(data) : null;
+  return data ? toTest(data as unknown as Row) : null;
 }
 
+/** The admin letting its maker publish the test again. It stays with friends until they do. Null when it is gone. */
+export async function allowPublicAgain(id: string): Promise<StudentTest | null> {
+  if (!isUuid(id)) return null;
+  const { data, error } = await withMark((marked) => {
+    const tests = client().from("student_tests");
+    // Without the column no test is marked, and there is nothing to clear.
+    return marked
+      ? tests.update({ taken_down_at: null }).eq("id", id).select(columnsOf(true)).maybeSingle()
+      : tests.select(columnsOf(false)).eq("id", id).maybeSingle();
+  });
+  if (error) throw testsError("change who can see the test", error);
+  return data ? toTest(data as unknown as Row) : null;
+}
+
+/** What the reports list shows of a student-made test. */
+type ReportedTest = Pick<StudentTest, "id" | "title" | "visibility" | "takenDownAt">;
+
 /** Titles and visibility of these tests, for the reports list. */
-export async function testsById(ids: string[]): Promise<Map<string, Pick<StudentTest, "id" | "title" | "visibility">>> {
-  const found = new Map<string, Pick<StudentTest, "id" | "title" | "visibility">>();
+export async function testsById(ids: string[]): Promise<Map<string, ReportedTest>> {
+  const found = new Map<string, ReportedTest>();
   const valid = ids.filter(isUuid);
   if (valid.length === 0 || !supabaseAdmin) return found;
-  const { data, error } = await client().from("student_tests").select("id, title, visibility").in("id", valid);
+  const { data, error } = await withMark((marked) =>
+    client()
+      .from("student_tests")
+      .select(marked ? "id, title, visibility, taken_down_at" : "id, title, visibility")
+      .in("id", valid)
+  );
   if (error) throw testsError("load the reported tests", error);
-  for (const { id, title, visibility } of data ?? []) found.set(id, { id, title, visibility });
+  for (const row of (data ?? []) as unknown as Row[]) {
+    const { id, title, visibility, takenDownAt } = toTest(row);
+    found.set(id, { id, title, visibility, takenDownAt });
+  }
   return found;
 }

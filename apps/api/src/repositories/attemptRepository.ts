@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
-import type { AttemptSummary, DifficultyMode, TestSettings, TopicPerformance } from "@grade9/shared";
+import { shownTime, type AttemptSummary, type DifficultyMode, type TestSettings, type TopicPerformance } from "@grade9/shared";
 import { isUuid } from "../lib/ids";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
 import { accountIdFor } from "./profileRepository";
@@ -348,6 +348,7 @@ export async function completeAttempt(input: {
   totalMarks: number;
   totalQuestions: number;
   percentage: number;
+  /** At most the limit for a paper on time. Above it, this says that the paper is late (see handedInLate). */
   timeTakenSeconds: number;
   answers: Array<{
     position: number;
@@ -579,7 +580,11 @@ export async function listAttempts(
         totalMarks: attempt.totalMarks ?? attempt.totalQuestions ?? 0,
         totalQuestions: attempt.totalQuestions ?? 0,
         percentage: attempt.percentage ?? 0,
-        timeTakenSeconds: attempt.timeTakenSeconds ?? 0,
+        ...shownTime({
+          timeLimitMinutes: attempt.settings.timeLimitMinutes,
+          timeTakenSeconds: attempt.timeTakenSeconds ?? 0,
+          submittedAt: attempt.submittedAt ?? attempt.createdAt
+        }),
         submittedAt: attempt.submittedAt ?? attempt.createdAt,
         topicBreakdown: topicBreakdown ? breakdownOf(attempt.questions) : undefined,
         studentTestId: attempt.studentTestId
@@ -623,7 +628,11 @@ export async function listAttempts(
     totalMarks: (row.total_marks ?? row.total_questions ?? 0) as number,
     totalQuestions: (row.total_questions ?? 0) as number,
     percentage: Number(row.percentage ?? 0),
-    timeTakenSeconds: (row.time_taken_seconds ?? 0) as number,
+    ...shownTime({
+      timeLimitMinutes: (row.time_limit_minutes ?? null) as number | null,
+      timeTakenSeconds: (row.time_taken_seconds ?? 0) as number,
+      submittedAt: (row.submitted_at ?? row.created_at) as string
+    }),
     submittedAt: (row.submitted_at ?? row.created_at) as string,
     studentTestId: (row.student_test_id ?? null) as string | null,
     topicBreakdown: topicBreakdown
@@ -702,14 +711,17 @@ export async function deleteAttemptsFor(studentKey: string): Promise<number> {
  * Unfinished attempts move too, so a paper started as a guest can still be
  * handed in once the student has signed in. Only attempts still owned by the
  * guest key move, so replaying the call is harmless.
+ *
+ * `onlyOpen` moves only those of these attempts that are not handed in yet:
+ * the student is still to say whether the handed-in ones are theirs.
  */
-export async function claimAttempts(guestKey: string, studentKey: string): Promise<number> {
+export async function claimAttempts(guestKey: string, studentKey: string, onlyOpen?: string[]): Promise<number> {
   if (guestKey === studentKey) return 0;
 
   if (!supabaseAdmin) {
     let claimed = 0;
     for (const attempt of memoryAttempts.values()) {
-      if (attempt.studentKey === guestKey) {
+      if (attempt.studentKey === guestKey && (!onlyOpen || (attempt.submittedAt === null && onlyOpen.includes(attempt.id)))) {
         attempt.studentKey = studentKey;
         claimed += 1;
       }
@@ -733,7 +745,7 @@ export async function claimAttempts(guestKey: string, studentKey: string): Promi
     if (lookupError) throw new Error(`Failed to move history across: no account ${studentKey} (${lookupError.message})`);
   }
 
-  const { data, error } = await supabaseAdmin
+  let move = supabaseAdmin
     .from("test_attempts")
     .update({
       student_key: studentKey,
@@ -743,10 +755,27 @@ export async function claimAttempts(guestKey: string, studentKey: string): Promi
       // belong to nobody.
       student_id: accountId
     })
-    .eq("student_key", guestKey)
-    .select("id");
+    .eq("student_key", guestKey);
+  if (onlyOpen) move = move.is("submitted_at", null).in("id", onlyOpen.filter(isUuid));
+  const { data, error } = await move.select("id");
 
   if (error) throw new Error(`Failed to move history across: ${error.message}`);
 
   return (data ?? []).length;
+}
+
+/** How many tests have been handed in under a guest key, for asking whose they are before they are moved. */
+export async function countHandedIn(guestKey: string): Promise<number> {
+  if (!supabaseAdmin) {
+    return [...memoryAttempts.values()].filter((attempt) => attempt.studentKey === guestKey && attempt.submittedAt !== null)
+      .length;
+  }
+
+  const { count, error } = await supabaseAdmin
+    .from("test_attempts")
+    .select("id", { count: "exact", head: true })
+    .eq("student_key", guestKey)
+    .not("submitted_at", "is", null);
+  if (error || count === null) throw new Error(`Failed to count the guest's tests: ${error?.message ?? "no count"}`);
+  return count;
 }

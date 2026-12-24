@@ -4,6 +4,7 @@ import { supabase } from "./supabaseClient";
 
 const STORAGE_KEY = "examPeak.studentKey";
 const CLAIMED_KEY = "examPeak.claimedGuestKey";
+const NOT_THEIRS_KEY = "examPeak.guestTestsNotTheirs";
 
 /**
  * Who the API thinks it is talking to.
@@ -106,4 +107,24 @@ export function isGuestKeyClaimed(key: string): boolean {
 /** Records that this guest key's tests now belong to an account. */
 export function markGuestKeyClaimed(key: string): void {
   safeLocalStorage.setItem(CLAIMED_KEY, key);
+}
+
+/** The accounts that said this guest key's tests are not theirs. Kept for one key only: the browser has one at a time. */
+function accountsSayingNo(key: string): string[] {
+  try {
+    const stored = JSON.parse(safeLocalStorage.getItem(NOT_THEIRS_KEY) ?? "null") as { key?: unknown; accounts?: unknown } | null;
+    return stored?.key === key && Array.isArray(stored.accounts) ? stored.accounts.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saidNotTheirs(key: string, accountId: string): boolean {
+  return accountsSayingNo(key).includes(accountId);
+}
+
+/** Records that this account said No, so that it is not asked about this guest key again in this browser. */
+export function markNotTheirs(key: string, accountId: string): void {
+  const accounts = [...new Set([...accountsSayingNo(key), accountId])];
+  safeLocalStorage.setItem(NOT_THEIRS_KEY, JSON.stringify({ key, accounts }));
 }

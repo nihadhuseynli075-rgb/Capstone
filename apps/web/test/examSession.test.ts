@@ -284,9 +284,13 @@ describe("a test in progress outlasts its tab (P10)", () => {
   });
 
   test("long after its time it is dropped", () => {
-    session.saveActiveTest(paper("t1", { startedAt: Date.now() - 26 * 60 * MINUTE }));
+    session.saveActiveTest(paper("t1", { startedAt: Date.now() - 14 * 24 * 60 * MINUTE }));
     newTab();
-    assert.equal(session.loadActiveTest(), null);
+    assert.equal(session.loadActiveTest()?.answers.q1, "4");
+    session.clearActiveTest("t1");
+    session.saveActiveTest(paper("t1", { startedAt: Date.now() - 14 * 24 * 60 * MINUTE - 21 * MINUTE }));
+    newTab();
+    assert.deepEqual(session.papersToHandIn(), []);
     assert.equal(page.localStorage.getItem("examPeak.paper.t1"), null);
   });
 
@@ -329,48 +333,35 @@ describe("a test in progress outlasts its tab (P10)", () => {
 });
 
 describe("the box of a tab whose test goes on in another one", () => {
-  /** A paper whose time ran out ten minutes ago, as the first tab still knows it, and the page it was resumed in. */
+  /** A paper whose time ran out ten minutes ago, as the first tab still has it, and the page it was resumed in. */
   async function resumedElsewhere() {
     session.saveActiveTest(paper("t1", { startedAt: Date.now() - 30 * MINUTE }));
-    const shown = session.loadActiveTest();
     const other = await newPage();
     const first = newTab();
     other.takeActiveTest();
     other.saveProgress("t1", { q1: "later" }, 0);
-    return { shown, other, first };
+    return { other, first };
   }
 
   // S1-1
-  test("a pause there is seen, and the test stays", async () => {
-    const { shown, other, first } = await resumedElsewhere();
+  test("a pause there is seen, and the test is offered, not handed in", async () => {
+    const { other, first } = await resumedElsewhere();
     other.savePause("t1", { pausedAt: Date.now() - 12 * MINUTE, pausedMs: 0 });
-    const second = newTab(first);
-    assert.equal(session.dropPastPaper(shown)?.answers.q1, "later");
-    assert.notEqual(session.paperToOffer(shown)?.pausedAt, undefined);
-    newTab(second);
-    assert.equal((await newPage()).loadActiveTest()?.answers.q1, "later");
+    newTab(first);
+    assert.equal(session.paperToResume()?.answers.q1, "later");
+    assert.deepEqual(session.papersToHandIn(), []);
   });
 
-  test("so is a hand-in that failed", async () => {
-    const { shown, other, first } = await resumedElsewhere();
-    other.markHandedIn("t1", Date.now() - 10 * MINUTE);
-    const second = newTab(first);
-    assert.notEqual(session.dropPastPaper(shown)?.handedInAt, undefined);
-    newTab(second);
-    assert.equal(other.loadActiveTest()?.answers.q1, "later");
-  });
-
-  test("one still open there is left alone, and one nobody goes on with is dropped", async () => {
-    const { shown, other, first } = await resumedElsewhere();
+  test("one still open there is left to it, and one nobody goes on with is to be handed in", async () => {
+    const { other, first } = await resumedElsewhere();
     const letGo = other.holdPaper("t1");
     newTab(first);
-    assert.equal(session.dropPastPaper(shown), shown);
-    assert.notEqual(page.localStorage.getItem("examPeak.paper.t1"), null);
+    assert.deepEqual(session.papersToHandIn(), []);
     letGo();
-    assert.equal(session.dropPastPaper(shown), shown);
-    assert.equal(page.localStorage.getItem("examPeak.paper.t1"), null);
-    // The note that the time ran out stays on screen.
-    assert.equal(session.paperToOffer(shown), shown);
+    assert.deepEqual(session.papersToHandIn().map((item: { answers: { q1: string } }) => item.answers.q1), ["later"]);
+    // It is not one to go on with, and nothing has thrown it away.
+    assert.equal(session.paperToResume(), null);
+    assert.notEqual(page.localStorage.getItem("examPeak.paper.t1"), null);
   });
 
   // S1-4

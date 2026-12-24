@@ -1331,6 +1331,30 @@
   color: var(--muted);
 }
 
+/* Above the page's own content, on every page (TimeUpNotice). */
+.time-up-notices:not(:empty) {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+/* Asked above whatever page is open, so it keeps its distance from it. */
+.guest-tests-banner {
+  margin-bottom: 20px;
+}
+
+.guest-tests-banner p {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.guest-tests-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 /* ------------------------------------------------------------ test builder */
 
 /* What a difficulty can draw from the topics picked, at the foot of its card. */

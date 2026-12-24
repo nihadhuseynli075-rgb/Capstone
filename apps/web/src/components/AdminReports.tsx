@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { QuestionReport, ReportReason, ReportStatus } from "@grade9/shared";
 import { readableAnswer, subjectName } from "@grade9/shared";
 import { ApiError } from "../services/apiClient";
-import { fetchReports, setReportStatus, unpublishReportedTest } from "../services/adminApi";
+import { changeReportedTest, fetchReports, setReportStatus } from "../services/adminApi";
 import { MathText } from "./MathText";
 import { PassageText } from "./PromptText";
+import { QuestionImage } from "./QuestionImage";
 import { adminText } from "./adminText";
 
 /**
@@ -149,11 +150,15 @@ export function AdminReports({
     }
   }
 
-  async function unpublish(report: QuestionReport) {
+  async function changeTest(report: QuestionReport, change: "unpublish" | "allow-public") {
     startPress(report);
     try {
-      const { studentTest } = await unpublishReportedTest(report.id);
-      setNotice(`"${studentTest.title}" is back to its maker's friends only.`);
+      const { studentTest } = await changeReportedTest(report.id, change);
+      setNotice(
+        change === "unpublish"
+          ? `"${studentTest.title}" is back to its maker's friends only.`
+          : `The maker of "${studentTest.title}" can publish it again.`
+      );
       await reload.current();
     } catch (cause) {
       failPress(cause);
@@ -242,7 +247,7 @@ export function AdminReports({
               <p className="admin-report-prompt">
                 <MathText text={report.prompt} subjectId={report.subjectId} />
               </p>
-              {report.imageUrl && <img className="question-image" src={report.imageUrl} alt="The question's picture" loading="lazy" />}
+              {report.imageUrl && <QuestionImage src={report.imageUrl} alt="The question's picture" lazy />}
               {report.options.length > 0 && (
                 <ol className="admin-report-options" type="A">
                   {report.options.map((option, index) => (
@@ -282,9 +287,19 @@ export function AdminReports({
                     type="button"
                     className="danger-button"
                     disabled={busy !== null}
-                    onClick={() => void unpublish(report)}
+                    onClick={() => void changeTest(report, "unpublish")}
                   >
                     Take the test off the published list
+                  </button>
+                )}
+                {report.studentTest?.takenDownAt && (
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={busy !== null}
+                    onClick={() => void changeTest(report, "allow-public")}
+                  >
+                    Allow it on the public list again
                   </button>
                 )}
                 {report.status === "open" ? (

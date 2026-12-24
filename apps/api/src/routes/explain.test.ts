@@ -149,7 +149,7 @@ async function handedIn(studentKey: string = randomUUID()): Promise<{ attemptId:
 async function explain(
   paper: { attemptId: string; studentKey: string },
   body: Record<string, unknown> = {}
-): Promise<{ status: number; body: { reply?: string; code?: string } }> {
+): Promise<{ status: number; body: { reply?: string; earlier?: number; code?: string } }> {
   const response = await fetch(`${base}/api/tests/${paper.attemptId}/explain`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -222,6 +222,15 @@ describe("Explain with AI, as the browser can ask for it", () => {
     const [prompt] = sentToTheModel();
     assert.match(prompt, new RegExp(`<your_earlier_reply>\\n${first.body.reply}\\n</your_earlier_reply>`));
     assert.doesNotMatch(prompt, /FORGED/);
+  });
+
+  test("each reply says how many earlier ones of the exchange the AI was given", async () => {
+    const paper = await handedIn();
+    const said = [];
+    for (const question of ["", "Why?", "And then?"]) said.push((await explain(paper, { question })).body.earlier);
+    assert.deepEqual(said, [0, 1, 2]);
+    // Another question's exchange is its own.
+    assert.equal((await explain(paper, { position: 1 })).body.earlier, 0);
   });
 
   test("the fifth reply is the last for a question, however each request is worded", async () => {

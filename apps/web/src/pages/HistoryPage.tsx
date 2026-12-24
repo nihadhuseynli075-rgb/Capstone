@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AttemptSummary } from "@grade9/shared";
-import { attemptScoreValue, countsForProgress } from "@grade9/shared";
+import { attemptScoreValue, countsForProgress, customLimits } from "@grade9/shared";
+import { fill } from "../features/friends/fill";
 import { navigate, replaceRoute, useRouteParam } from "../app/router";
 import { Ascent } from "../components/Ascent";
 import { useAuth } from "../features/auth/AuthContext";
@@ -121,8 +122,9 @@ export function HistoryPage() {
   // A test where nothing could be marked has no score (see isScored). It is
   // listed below as not scored, but it is not a best and has no height on the
   // climb: drawn as 0% it dragged the ridge down for a paper nobody marked.
-  // Nor is a test with a question the student wrote: it is listed, and on the
-  // climb, but not measured against the bank's tests (see countsForProgress).
+  // Nor is a test with a question the student wrote, or a very short one: it is
+  // listed, and on the climb, but not measured against the bank's tests (see
+  // countsForProgress). One handed in late is only listed.
   const countsAsBest = (attempt: AttemptSummary) => isScored(attempt) && countsForProgress(attempt);
   const best = bestOf(attempts.filter(countsAsBest));
 
@@ -135,7 +137,7 @@ export function HistoryPage() {
     ? attempts.filter((attempt) => attempt.subjectId === subjectFilter)
     : attempts;
   const climb = chronological.filter(
-    (attempt) => isScored(attempt) && (!subjectFilter || attempt.subjectId === subjectFilter)
+    (attempt) => isScored(attempt) && !attempt.late && (!subjectFilter || attempt.subjectId === subjectFilter)
   );
   // The flag goes on the best of what is drawn, chosen exactly as the "best
   // test so far" panel chooses: from the list in the API's order, the first of
@@ -215,7 +217,9 @@ export function HistoryPage() {
 
         {/* What the drawing shows, in words; the list below is every point on it. */}
         <p className="climb-note">{t("history.climbNote")}</p>
-        {climb.some((attempt) => !countsForProgress(attempt)) && <p className="climb-note">{t("history.notCounted")}</p>}
+        {climb.some((attempt) => !countsForProgress(attempt)) && (
+          <p className="climb-note">{fill(t("history.notCounted"), { n: String(customLimits.minQuestions) })}</p>
+        )}
       </section>
 
       <section className="panel">
@@ -241,6 +245,7 @@ export function HistoryPage() {
                     {difficultyLabel(t, attempt.difficultyMode)}
                   </span>
                   <span className="attempt-date">{formatDayTime(attempt.submittedAt, language)}</span>
+                  {attempt.late && <span className="attempt-date">{t("results.late")}</span>}
                 </span>
                 {isScored(attempt) ? (
                   <>

@@ -46,6 +46,8 @@ interface ResultView {
   totalQuestions: number;
   percentage: number;
   timeTakenSeconds: number;
+  /** Handed in after its time was up, so it does not count (see handedInLate). */
+  late: boolean;
   topicBreakdown: TopicPerformance[];
   reviews: QuestionReview[];
   comparison: AttemptComparison | null;
@@ -196,6 +198,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               totalQuestions: attempt.totalQuestions,
               percentage: attempt.percentage,
               timeTakenSeconds: attempt.timeTakenSeconds,
+              late: attempt.late === true,
               topicBreakdown: breakdownFromReviews(attempt.reviews),
               reviews: attempt.reviews,
               comparison: null,
@@ -258,6 +261,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
       totalQuestions: stored.totalQuestions,
       percentage: stored.percentage,
       timeTakenSeconds: stored.timeTakenSeconds,
+      late: stored.late === true,
       topicBreakdown: stored.topicBreakdown,
       reviews: stored.reviews,
       comparison: stored.comparison,
@@ -400,13 +404,23 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               : t("results.notScoredNote")}
           </p>
           {!scored && <p>{t("results.notScoredKept")}</p>}
+          {view.late && (
+            <p>
+              <strong>{t("results.late")}.</strong> {t("results.lateNote")}
+            </p>
+          )}
 
-          {/* Not for a test with a question the student wrote: it is not
-              measured against the bank's tests, so there is no best to say
-              it beat or matched (see countsForProgress). */}
+          {/* Not for a test with a question the student wrote, a very short
+              one or a late one: it is not measured against the bank's tests,
+              so there is no best to say it beat or matched (see
+              countsForProgress). */}
           {scored &&
             view.comparison &&
-            countsForProgress({ topicIds: view.topicBreakdown.map((topic) => topic.topicId) }) && (
+            countsForProgress({
+              topicIds: view.topicBreakdown.map((topic) => topic.topicId),
+              totalQuestions: view.totalQuestions,
+              late: view.late
+            }) && (
             <p
               className={`comparison ${
                 view.comparison.isPersonalBest || view.comparison.matchedBest ? "best" : ""

@@ -66,7 +66,7 @@ function topicCountText(
   return fill(t("builder.topicCountAt"), { questions: tn("count.questions", count), difficulty });
 }
 
-/** Why a difficulty cannot be chosen: nothing of that difficulty in the topics picked. */
+/** Why a level cannot be chosen: the topics picked have no question of it. */
 const noQuestionsYet: Record<Difficulty, TranslationKey> = {
   easy: "builder.noneEasy",
   medium: "builder.noneMedium",
@@ -114,13 +114,14 @@ function mockCount(catalog: CatalogSubject[], sector: Sector, levels: Levels): n
 }
 
 /**
- * The difficulty to start on: the one already chosen if it can draw anything
- * there, otherwise the first that can. Opening a subject on a difficulty it
- * has no questions for only showed a dead Start button.
+ * The level to be on: the one already chosen if there is a question of it,
+ * otherwise the first, from Easy up, that has one. A Hard test without a hard
+ * question was made of easier ones, and the history called it Custom (A07 of
+ * the 23 Dec 2026 hunt). With nothing to draw at all the choice is left alone.
  */
-function usableMode(count: (levels: Levels) => number, current: DifficultyMode): DifficultyMode {
-  if (current === "custom" || count(levelsDrawn(current)) > 0) return current;
-  return presetModes.find((mode) => count(levelsDrawn(mode)) > 0) ?? current;
+export function usableMode(count: (levels: Levels) => number, current: DifficultyMode): DifficultyMode {
+  if (current === "custom" || count([current]) > 0) return current;
+  return presetModes.find((mode) => count([mode]) > 0) ?? current;
 }
 
 /** The same bands as the topic bars on the results screen. */
@@ -247,6 +248,10 @@ export function TestBuilderPage() {
   const [difficultyMode, setDifficultyMode] = useState<DifficultyMode>("easy");
   const [customDifficulty, setCustomDifficulty] = useState<CustomDifficulty>("mixed");
   const drawLevels = levelsDrawn(difficultyMode, customDifficulty);
+  // The level the student was moved from, when what they chose since has no
+  // question of it. Not said of the level the builder itself starts on.
+  const [movedFrom, setMovedFrom] = useState<Difficulty | null>(null);
+  const levelPicked = useRef(false);
 
   const countBox = useNumberBox(10, customLimits.minQuestions, customLimits.maxQuestions);
   const minutesBox = useNumberBox(20, customLimits.minMinutes, customLimits.maxMinutes);
@@ -308,7 +313,6 @@ export function TestBuilderPage() {
     if (requestedSector) {
       setFullMock(true);
       setSector(requestedSector);
-      setDifficultyMode((current) => usableMode((levels) => mockCount(catalog, requestedSector, levels), current));
       return;
     }
 
@@ -328,7 +332,6 @@ export function TestBuilderPage() {
       setFullMock(false);
       setSubjectId(first.id);
       setTopicIds(topics);
-      setDifficultyMode((current) => usableMode((levels) => drawableCount(first, topics, levels), current));
     }
   }, [catalog, requestedSubject, requestedTopic]);
 
@@ -387,6 +390,15 @@ export function TestBuilderPage() {
     fullMock && catalog ? mockCount(catalog, sector, chosen) : drawableCount(subject, topicIds, chosen);
 
   const availableCount = countFor(drawLevels);
+
+  // Another subject, topic or sector can have no question of the level chosen.
+  useEffect(() => {
+    if (!catalog) return;
+    const usable = usableMode(countFor, difficultyMode);
+    setMovedFrom(usable !== difficultyMode && levelPicked.current ? (difficultyMode as Difficulty) : null);
+    setDifficultyMode(usable);
+    // Only when what there is to draw from changes; a level is picked below.
+  }, [catalog, subject, topicIds, fullMock, sector]);
 
   // The count the test will be asked for: the custom box as it would settle
   // now, so the line below never promises a number that starting would change.
@@ -665,7 +677,7 @@ export function TestBuilderPage() {
     <div className="stack">
       {intro}
 
-      <ResumeTestBanner inBuilder />
+      <ResumeTestBanner />
 
       {bankIsEmpty && (
         <p className="warning-banner">
@@ -696,7 +708,6 @@ export function TestBuilderPage() {
                 setFullMock(false);
                 setSubjectId(item.id);
                 setTopicIds(topics);
-                setDifficultyMode((current) => usableMode((levels) => drawableCount(item, topics, levels), current));
               }}
             >
               {subjectLabel(t, item.id, item.name)}
@@ -710,10 +721,7 @@ export function TestBuilderPage() {
             type="button"
             className={`chip ${fullMock ? "selected" : ""}`}
             aria-pressed={fullMock}
-            onClick={() => {
-              setFullMock(true);
-              setDifficultyMode((current) => usableMode((levels) => mockCount(catalog, sector, levels), current));
-            }}
+            onClick={() => setFullMock(true)}
           >
             {t("builder.fullMock")}
           </button>
@@ -734,10 +742,7 @@ export function TestBuilderPage() {
                   type="button"
                   className={`difficulty-card ${selected ? "selected" : ""}`}
                   aria-pressed={selected}
-                  onClick={() => {
-                    setSector(item);
-                    setDifficultyMode((current) => usableMode((levels) => mockCount(catalog, item, levels), current));
-                  }}
+                  onClick={() => setSector(item)}
                 >
                   <span className="difficulty-label">{t(item === "az" ? "builder.sector.az" : "builder.sector.ru")}</span>
                   {/* Each subject with what it holds, so a sector whose
@@ -817,16 +822,14 @@ export function TestBuilderPage() {
         <p className="panel-hint">{t("builder.difficultyHint")}</p>
         {/* Each card says what it can actually draw from the topics picked. The
             Hard card used to promise 50 questions with none in the bank, and
-            the Start button stayed greyed out with no reason on the card. */}
+            the Start button stayed greyed out with no reason on the card. A
+            level the topics have no question of cannot be chosen. */}
         <div className="difficulty-grid">
           {difficultyModes.map((mode) => {
             const selected = mode === difficultyMode;
             const drawable = countFor(levelsDrawn(mode, customDifficulty));
-            const empty = mode !== "custom" && drawable === 0;
+            const empty = mode !== "custom" && countFor([mode]) === 0;
             const note = mode === "custom" ? undefined : mixNote[mode];
-            // A Hard test of topics with no hard question at all is made of
-            // easier ones, and its card has to say so.
-            const noneOfItsOwn = mode !== "custom" && !empty && countFor([mode]) === 0;
 
             return (
               <button
@@ -835,7 +838,11 @@ export function TestBuilderPage() {
                 className={`difficulty-card ${selected ? "selected" : ""}`}
                 // Picks the level's colour in redesign.css.
                 data-level={mode}
-                onClick={() => setDifficultyMode(mode)}
+                onClick={() => {
+                  levelPicked.current = true;
+                  setMovedFrom(null);
+                  setDifficultyMode(mode);
+                }}
                 aria-pressed={selected}
                 // Left pressable while chosen, so it still shows why nothing can start.
                 disabled={empty && !selected}
@@ -851,7 +858,7 @@ export function TestBuilderPage() {
                         minutes: tn("count.minutes", difficultyPresets[mode].timeLimitMinutes)
                       })}
                 </span>
-                {note && <span className="difficulty-detail">{t(noneOfItsOwn ? noQuestionsYet[mode as Difficulty] : note)}</span>}
+                {note && <span className="difficulty-detail">{t(note)}</span>}
                 <span className={`difficulty-ready ${empty ? "empty" : ""}`}>
                   {mode === "custom"
                     ? fill(t("builder.customReady"), { available: String(drawable) })
@@ -866,6 +873,12 @@ export function TestBuilderPage() {
             );
           })}
         </div>
+
+        {movedFrom && (
+          <p className="warning-banner" role="status">
+            {fill(t("builder.levelMoved"), { none: t(noQuestionsYet[movedFrom]), difficulty: difficultyLabel(t, difficultyMode) })}
+          </p>
+        )}
 
         {difficultyMode === "custom" && (
           <div className="custom-settings">

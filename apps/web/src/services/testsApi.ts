@@ -88,7 +88,9 @@ async function afterClaim(): Promise<void> {
 }
 
 /**
- * How many claims in this tab have moved guest tests onto the account.
+ * How many times the student's history has grown behind the page on screen: a
+ * claim in this tab moved guest tests onto the account, or a paper whose time
+ * ran out was handed in from another page (TimeUpNotice).
  *
  * Requests stop waiting for a claim after CLAIM_WAIT_MS, and a claim that
  * failed can land later still, on a retry. History read in the meantime came
@@ -99,12 +101,12 @@ async function afterClaim(): Promise<void> {
 let claimedHistoryCount = 0;
 const claimedHistoryListeners = new Set<() => void>();
 
-function announceClaimedHistory(): void {
+export function announceNewHistory(): void {
   claimedHistoryCount += 1;
   for (const listener of claimedHistoryListeners) listener();
 }
 
-/** Calls `listener` whenever a claim has moved tests; returns the unsubscribe. */
+/** Calls `listener` whenever a claim has moved tests, or a late paper was handed in; returns the unsubscribe. */
 export function subscribeToClaimedHistory(listener: () => void): () => void {
   claimedHistoryListeners.add(listener);
   return () => {
@@ -186,7 +188,7 @@ export function reportQuestion(
   attemptId: string,
   report: { position: number; reason: ReportReason; details: string }
 ): Promise<{ reported: true }> {
-  return asStudent(({ studentKey, token }) =>
+  return asPaperOwner((studentKey, token) =>
     apiRequest<{ reported: true }>(`/api/tests/${encodeURIComponent(attemptId)}/report`, {
       method: "POST",
       body: { studentKey, ...report },
@@ -278,14 +280,15 @@ export function setTestPaused(attemptId: string, paused: boolean): Promise<Pause
 /**
  * Asks ChatGPT about a question of a handed-in paper: an explanation, or a
  * follow-up to one. The exchange so far is not sent: the API keeps it, and
- * counts the replies, itself.
+ * counts the replies, itself. `earlier` is how many replies of it the AI was
+ * given with this one (absent from an API that predates it).
  */
 export function explainQuestion(
   attemptId: string,
   request: { position: number; language: SiteLanguage; question: string }
-): Promise<{ reply: string }> {
+): Promise<{ reply: string; earlier?: number }> {
   return asPaperOwner((studentKey, token) =>
-    apiRequest<{ reply: string }>(`/api/tests/${encodeURIComponent(attemptId)}/explain`, {
+    apiRequest<{ reply: string; earlier?: number }>(`/api/tests/${encodeURIComponent(attemptId)}/explain`, {
       method: "POST",
       body: { studentKey, ...request },
       token,
@@ -348,6 +351,8 @@ export interface PastAttempt {
   totalQuestions: number;
   percentage: number;
   timeTakenSeconds: number;
+  /** Set when it was handed in after its time was up (see handedInLate). */
+  late?: true;
   submittedAt: string;
   reviews: QuestionReview[];
   /** Positions of questions the student has reported (absent from an older API). */
@@ -358,8 +363,9 @@ export interface PastAttempt {
   studentTest?: { id: string; title: string } | null;
 }
 
+/** Read as whoever it belongs to: a result still the guest's, whose student has just signed in, opens as before. */
 export function fetchAttempt(attemptId: string): Promise<PastAttempt> {
-  return asStudent(({ studentKey, token }) =>
+  return asPaperOwner((studentKey, token) =>
     apiRequest<PastAttempt>(
       `/api/tests/attempts/${encodeURIComponent(attemptId)}?studentKey=${encodeURIComponent(studentKey)}`,
       { token }
@@ -391,14 +397,17 @@ export function isPassingClaimFailure(cause: unknown): boolean {
   return cause.status === 0 || cause.status === 429 || cause.status >= 500;
 }
 
-/** One claim request, as whoever is signed in right now. */
-async function sendClaim(guestKey: string): Promise<{ claimed: number }> {
-  const { studentKey, token } = await resolveStudentIdentity();
-  return apiRequest<{ claimed: number }>("/api/tests/claim", {
-    method: "POST",
-    body: { studentKey, guestKey },
-    token
-  });
+/** One claim request, as whoever is signed in right now, sent again when it failed on the way. */
+async function sendClaim<T>(path: string, body: { guestKey: string; onlyOpen?: string[] }): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const { studentKey, token } = await resolveStudentIdentity();
+      return await apiRequest<T>(path, { method: "POST", body: { studentKey, ...body }, token });
+    } catch (cause) {
+      if (attempt >= CLAIM_RETRY_DELAYS_MS.length || !isPassingClaimFailure(cause)) throw cause;
+      await new Promise((resolve) => window.setTimeout(resolve, CLAIM_RETRY_DELAYS_MS[attempt]));
+    }
+  }
 }
 
 /**
@@ -410,17 +419,40 @@ async function sendClaim(guestKey: string): Promise<{ claimed: number }> {
  * harmless, since only attempts still under the guest key move.
  */
 export function claimGuestHistory(guestKey: string): Promise<{ claimed: number }> {
-  const claim = (async () => {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        return await sendClaim(guestKey);
-      } catch (cause) {
-        if (attempt >= CLAIM_RETRY_DELAYS_MS.length || !isPassingClaimFailure(cause)) throw cause;
-        await new Promise((resolve) => window.setTimeout(resolve, CLAIM_RETRY_DELAYS_MS[attempt]));
-      }
-    }
-  })();
+  return holdRequestsFor(sendClaim("/api/tests/claim", { guestKey }));
+}
 
+/**
+ * The first step after a sign-in, which moves no handed-in test. `handedIn`
+ * says how many there are under the guest key, for the student to be asked
+ * whose they are; with none, everything moves as it always did. The tests
+ * still open in this browser (`openTests`) move either way: the student goes
+ * on with them signed in. When the count cannot be read, nothing moves.
+ */
+export function beginClaim(guestKey: string, openTests: string[]): Promise<{ claimed: number; handedIn: number }> {
+  return holdRequestsFor(
+    (async () => {
+      const { handedIn } = await sendClaim<{ handedIn: number }>("/api/tests/claim/count", { guestKey });
+      if (typeof handedIn !== "number") throw new Error("The API did not say how many tests there are.");
+      const claimed = handedIn === 0 ? await sendClaim<{ claimed: number }>("/api/tests/claim", { guestKey }) : null;
+      return { handedIn, claimed: claimed?.claimed ?? (await moveOpenTests(guestKey, openTests)) };
+    })()
+  );
+}
+
+/** Moves only the tests still open in this browser, for an account that said the handed-in ones are not theirs. */
+export async function claimOpenTests(guestKey: string, openTests: string[]): Promise<void> {
+  await holdRequestsFor(moveOpenTests(guestKey, openTests).then((claimed) => ({ claimed })));
+}
+
+async function moveOpenTests(guestKey: string, openTests: string[]): Promise<number> {
+  if (openTests.length === 0) return 0;
+  const { claimed } = await sendClaim<{ claimed: number }>("/api/tests/claim", { guestKey, onlyOpen: openTests.slice(0, 200) });
+  return claimed;
+}
+
+/** Notes a claim as in flight, so that requests wait for it (see claimInFlight), and hands it back. */
+function holdRequestsFor<T extends { claimed: number }>(claim: Promise<T>): Promise<T> {
   // Waiters only need to know it has finished; a failed claim is the caller's
   // to report, and leaves the history where it was. A claim that moved
   // something is announced, for the pages that may have read history before
@@ -428,7 +460,7 @@ export function claimGuestHistory(guestKey: string): Promise<{ claimed: number }
   const settled: Promise<void> = claim
     .then(
       (result) => {
-        if (result.claimed > 0) announceClaimedHistory();
+        if (result.claimed > 0) announceNewHistory();
       },
       () => undefined
     )

@@ -389,6 +389,12 @@
   font-size: 0.9rem;
 }
 
+.student-test-note {
+  margin: 0;
+  color: var(--warning);
+  font-size: 0.9rem;
+}
+
 .student-test-visibility {
   border-radius: 999px;
   padding: 0 8px;
@@ -513,6 +519,15 @@
 
 .maker-who > legend {
   margin-bottom: 8px;
+}
+
+.maker-who > .warning-banner {
+  grid-column: 1 / -1;
+}
+
+.maker-who-option:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .maker-who-option {

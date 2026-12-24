@@ -317,19 +317,52 @@ export const studentKeyLimits = {
 } as const;
 
 /**
- * How long the API keeps taking a timed paper after its time limit.
+ * Until when a timed paper counts as handed in on time.
  *
  * `graceSeconds` is the slack past the limit for a slow network or a clock
  * that is a little out. `onTimeRetryMinutes` is how long a paper taken in on
- * time is taken again, as the retry of a hand-in whose save failed: marking
- * written answers can outlast the grace by minutes. Shared because the browser
- * decides from the same figures whether a paper left part way can still be
- * handed in, and a copy on each side had to be kept in step by hand.
+ * time still is on time when it is sent again, as the retry of a hand-in whose
+ * save failed: marking written answers can outlast the grace by minutes. A
+ * paper that comes later than that is marked too, but as late (handedInLate).
  */
 export const handInLimits = {
   graceSeconds: 60,
   onTimeRetryMinutes: 15
 } as const;
+
+/** Until this day a paper past its time was refused, so no stored one before it is late: an old row may hold an odd time. */
+const LATE_TESTS_FROM = Date.parse("2026-12-24T00:00:00Z");
+
+/**
+ * Whether a handed-in paper came after its time was up (24 Dec 2026).
+ *
+ * There is no column for it: a paper on time is stored with at most its limit
+ * as the time taken, and a late one with the time it really took, so a time
+ * above the limit and the grace says so.
+ */
+export function handedInLate(paper: {
+  timeLimitMinutes: number | null;
+  timeTakenSeconds: number;
+  submittedAt: string;
+}): boolean {
+  return (
+    paper.timeLimitMinutes !== null &&
+    paper.timeTakenSeconds > paper.timeLimitMinutes * 60 + handInLimits.graceSeconds &&
+    Date.parse(paper.submittedAt) >= LATE_TESTS_FROM
+  );
+}
+
+/**
+ * The time taken and the late mark as a page is told them. A late paper shows
+ * its limit: its answers were locked then, and the rest is how long the phone
+ * was asleep or offline. `late` is left out when it is not, so a page from
+ * before it sees nothing new.
+ */
+export function shownTime(paper: Parameters<typeof handedInLate>[0]): { timeTakenSeconds: number; late?: true } {
+  return handedInLate(paper)
+    ? { timeTakenSeconds: (paper.timeLimitMinutes ?? 0) * 60, late: true }
+    : { timeTakenSeconds: paper.timeTakenSeconds };
+}
 
 export const customLimits = {
   minQuestions: 5,
@@ -824,7 +857,10 @@ export interface TestResult {
   percentage: number;
   correctAnswers: number;
   incorrectAnswers: number;
+  /** For a late test its time limit (see shownTime). */
   timeTakenSeconds: number;
+  /** Set when the test came after its time was up: marked, but it counts nowhere (see countsForProgress). */
+  late?: true;
   topicBreakdown: TopicPerformance[];
   reviews: QuestionReview[];
   comparison: AttemptComparison;
@@ -849,7 +885,10 @@ export interface AttemptSummary {
   totalMarks: number;
   totalQuestions: number;
   percentage: number;
+  /** For a late test its time limit (see shownTime). */
   timeTakenSeconds: number;
+  /** Set when the test came after its time was up (see TestResult). */
+  late?: true;
   submittedAt: string;
   /**
    * How each topic on the paper went, which is what lets the builder show a
@@ -901,9 +940,25 @@ export const OWN_QUESTION_TOPIC = "student-made";
  * still in the history and still has its result; it is only not measured
  * against the bank's tests. A result that does not say which topics it held
  * (one saved before this) is counted, as it always was.
+ *
+ * Nor does one with fewer questions than the builder allows (24 Dec 2026): a
+ * single bank question answered right was the best test so far. One that does
+ * not say how many it had is counted.
+ *
+ * Nor does a late one (see handedInLate): how long its answers really took is
+ * not known.
  */
-export function countsForProgress(attempt: { topicIds?: readonly string[] }): boolean {
-  return !(attempt.topicIds ?? []).includes(OWN_QUESTION_TOPIC);
+export function countsForProgress(attempt: {
+  topicIds?: readonly string[];
+  totalQuestions?: number;
+  late?: boolean;
+}): boolean {
+  const questions = attempt.totalQuestions ?? 0;
+  return (
+    !attempt.late &&
+    !(questions > 0 && questions < customLimits.minQuestions) &&
+    !(attempt.topicIds ?? []).includes(OWN_QUESTION_TOPIC)
+  );
 }
 
 /**
@@ -1800,6 +1855,63 @@ function withoutAskedLead(answer: string, question: string): string {
 }
 
 /**
+ * The words of a bare sum: "What is 2m + 3m?". Any other word tells a story
+ * ("Ali runs 5m + 7m"), where the letter can be the unit.
+ */
+const sumWords =
+  /^(?:what|is|are|the|an|of|and|or|from|to|by|in|as|it|if|let|find|work|out|calculate|evaluate|compute|write|give|add|subtract|multiply|divide|sum|difference|product|value|result|answer|equals?|your|following|this|terms?|single|сколько|будет|чему|равн\p{L}*|это|найд\p{L}*|найти|вычисл\p{L}*|посчита\p{L}*|реши\p{L}*|пример\p{L}*|сложи\p{L}*|вычт\p{L}*|умнож\p{L}*|сумм\p{L}*|разност\p{L}*|произведени\p{L}*|значени\p{L}*|результат\p{L}*|ответ\p{L}*|запиши\p{L}*|напиши\p{L}*|если|то|neçə\p{L}*|nə\p{L}*|hesabla\p{L}*|tap\p{L}*|cəm\p{L}*|fərq\p{L}*|hasil\p{L}*|topla\p{L}*|çıx\p{L}*|vur\p{L}*|bərabər\p{L}*|edir|edər|olar|cavab\p{L}*|yaz\p{L}*|və|əgər|misal\p{L}*)$/u;
+
+/**
+ * Whether the letter straight behind the number of a right answer ("5m",
+ * "6m²", "7с") is an algebra letter of the question and not a unit, so that
+ * the number alone is only part of the answer.
+ *
+ * Whatever shows that the unit is meant comes first, since a right answer must
+ * not be marked wrong: the unit in words or asked for, "16 m" with a space, a
+ * speed in it, another unit of the same kind. Then what is only said of
+ * algebra ("simplify", "solve for m"). After that a sum ("2m + 3m"), "m =" or a
+ * "m²" of its own is algebra, as long as the question says nothing else (see
+ * sumWords). When nothing tells, the number counts.
+ */
+function isAlgebraLetter(unit: Unit, correctAnswer: string, question: string): boolean {
+  const [, letter] = /\d(\p{L})(?:\^?[23])?\.?$/u.exec(lower(plainSigns(correctAnswer))) ?? [];
+  if (letter === undefined) return false;
+
+  // The same letter on another keyboard: "м" for "m".
+  const twins = [letter, latinTwins[letter] ?? letter, ...Object.keys(unitAliases).filter((name) => name.length === 1 && unitAliases[name] === unit.name)];
+  const l = `(?:${twins.join("|")})(?!\\p{L})`;
+  const text = lower(plainSigns(question));
+  const has = (pattern: string) => new RegExp(pattern, "u").test(text);
+
+  const { asked, named } = unitsIn(question);
+  const saysUnit =
+    asked.some((other) => other.name === unit.name) ||
+    named.some((other) =>
+      other.name === unit.name ? other.spelled || other.per !== "" : other.per === unit.name || unitKind(other) === unitKind(unit)
+    ) ||
+    has(`\\d ${l}`) ||
+    // "Find the area (m²).", "Площадь, м²".
+    has(`(?:(?<![\\p{L}\\d])\\(|, )${l}(?:\\^[23])?(?:\\)|[.?]?$)`);
+  if (saysUnit) return false;
+
+  const term = `\\d${l}(?:\\^[23])?`;
+  if (has(`(?:solve for|terms of|value of|variable|через|относительно|переменн\\p{L}*) ${l}`)) return true;
+  if (
+    has(term) &&
+    has("simplif|expand(?!s|ed|ing)|factori[sz]e|like terms|expression|polynomial|упрост|разлож|раскро\\p{L}* скобк|подобн|выражени|многочлен|sadələş|ifadə|çoxhədli")
+  ) {
+    return true;
+  }
+
+  if (!(text.match(/\p{L}{2,}/gu) ?? []).every((word) => sumWords.test(word))) return false;
+  return (
+    has(`${term} ?[+=]|\\+ ?${term}|${term} ?- ?[\\d(]|\\d\\)? ?- ?${term}`) ||
+    has(`(?<![\\p{L}\\d]|\\d )${l}(?:\\^[23])? ?[+=]|\\+ ?${l}`) ||
+    has(`(?<![\\p{L}\\d]|\\d |(?:per|each|every|one|a|за|на|каждый|hər|bir) ?|/ ?)${l}\\^[23]`)
+  );
+}
+
+/**
  * Whether two answers are the same number, written in any form: "2/10" and
  * "1/5", "1.5", "1,5" and "3/2", "-4" and "−4" (the bank prints the minus
  * sign, which a phone keyboard does not have).
@@ -1811,6 +1923,9 @@ function withoutAskedLead(answer: string, question: string): string {
  * must fit the question (see unitFits), and any other word must be what the
  * question counts: "7 students" for "How many students ...?" (see isCounted), or
  * asks for its answer in: "30 newtons" (see isAskedIn).
+ *
+ * A letter that is a unit can be an algebra letter instead: "5" is not "5m"
+ * after "Simplify 2m + 3m" (see isAlgebraLetter).
  *
  * "y = 13" is 13 when the question is about y. The other way round is not
  * taken: a key of "x = 4" can be the equation of a line, and 4 is not one.
@@ -1837,7 +1952,7 @@ export function numbersMatch(answer: string, correctAnswer: string, question?: s
   if (given.word) {
     return !expected.unit && question !== undefined && (isCounted(given.word, question) || isAskedIn(given.word, question));
   }
-  if (!given.unit) return true;
+  if (!given.unit) return !expected.unit || question === undefined || !isAlgebraLetter(expected.unit, correctAnswer, question);
   if (expected.unit) return unitText(given.unit) === unitText(expected.unit);
   return question === undefined || unitFits(given.unit, question);
 }
@@ -1906,6 +2021,11 @@ export interface StudentTest extends StudentTestDraft {
   ownerId: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * When an admin took it off the public list, or null. It stays with friends
+   * until the admin allows it again. Absent from an API that predates it.
+   */
+  takenDownAt?: string | null;
 }
 
 /** A test as a list shows it: no questions, and who made it. */
@@ -2039,5 +2159,5 @@ export interface QuestionReport {
   /** The reading text the question is about, while both are in the bank. Absent from an API that predates it. */
   passage?: { title: string; body: string } | null;
   /** The student-made test it came from, while that test still exists. */
-  studentTest: { id: string; title: string; visibility: TestVisibility } | null;
+  studentTest: { id: string; title: string; visibility: TestVisibility; takenDownAt?: string | null } | null;
 }

@@ -6,7 +6,7 @@
  * actual guard.
  */
 
-import { cleanName, isReadableName, isReservedName, profileLimits } from "@grade9/shared";
+import { birthYearProblem, cleanName, isReadableName, isReservedName, parseBirthYear, profileLimits } from "@grade9/shared";
 
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -50,6 +50,20 @@ export function passwordProblem(value: string): PasswordProblem | null {
   // good as a Latin one, and refusing it only pushed students to weaker ones.
   if (!/\p{L}/u.test(value) || !/\p{Nd}/u.test(value)) return "needs-letter-and-number";
   return null;
+}
+
+/**
+ * What the year typed on the sign-up form leads to, once nothing else in the
+ * form is wrong. `rightYear` is the one the student has said is right. Any
+ * other is shown back first, a year old enough as well as one too late, so
+ * that being asked does not tell where the limit is.
+ */
+export function birthYearStep(typed: string, rightYear: number | null, today?: Date): "invalid" | "ask" | "too-young" | "go-on" {
+  const year = parseBirthYear(typed);
+  const problem = year === null ? "invalid" : birthYearProblem(year, today);
+  if (problem === "invalid") return "invalid";
+  if (year !== rightYear) return "ask";
+  return problem ?? "go-on";
 }
 
 export type PasswordStrength = "weak" | "fair" | "strong";

@@ -320,3 +320,75 @@ describe("a near miss stays wrong", () => {
     test(`"${answer}" is wrong for "${key}"`, () => assert.equal(answersMatch(answer, key, question), false));
   }
 });
+
+/*
+ * A right answer of a number with one letter straight behind it, and only the
+ * number typed (A14 of the 23 Dec 2026 hunt): "5" for "5m" is wrong where the m
+ * is an algebra letter, and right where it is metres.
+ */
+const letterIsAlgebra: Array<[bare: string, key: string, question: string]> = [
+  ["5", "5m", "Simplify 2m + 3m."],
+  ["5", "5m", "What is 2m + 3m?"],
+  ["5", "5m", "Work out 8m − 3m"],
+  ["10", "10m", "A rectangle has sides 2m and 3m. Write its perimeter in terms of m."],
+  ["4", "4m", "Solve for m: 8m = 2n"],
+  ["6", "6m²", "Simplify 2m × 3m."],
+  ["3", "3m²", "What is m² + 2m²?"],
+  ["7", "7g", "Collect like terms: 4g + 3g"],
+  ["5", "5s", "2s + 3s = ?"],
+  ["5", "5h", "Simplify the expression 7h - 2h"],
+  ["9", "9l", "4l + 5l"],
+  ["5", "5m", "Упростите выражение 2m + 3m."],
+  ["5", "5м", "Сколько будет 2м + 3м?"],
+  ["7", "7с", "Приведите подобные слагаемые: 4с + 3с"],
+  ["5", "5m", "2m + 3m ifadəsini sadələşdirin."],
+  ["5", "5q", "2q + 3q cəmini tapın."]
+];
+
+const letterIsUnit: Array<[bare: string, key: string, question: string]> = [
+  ["5", "5m", "How many metres of rope are left?"],
+  ["5", "5m", "Two ropes, 2 m and 3 m, are tied together. How much rope is that?"],
+  ["5", "5m", "What is the length of a rope made of 2m + 3m?"],
+  ["10", "10m", "A rectangle has sides 2m and 3m. Find its perimeter."],
+  ["13", "13m", "AB = 5m, BC = 12m and angle B is 90°. Find AC."],
+  ["6", "6m²", "A room is 2m by 3m. What is its area?"],
+  ["6", "6m²", "How much carpet covers the floor, in m²?"],
+  ["6", "6m2", "Find the floor space (m²)."],
+  ["20", "20m", "A stone falls for 2s at 10m/s. Where is it then?"],
+  ["5", "5m", "A plank of 520cm is cut by 20cm. What is left, in m?"],
+  ["40", "40g", "What is the mass of 8 sweets of 5g + 0g?"],
+  ["5", "5g", "One pill is 2 grams and one is 3 grams. Together?"],
+  ["12", "12s", "How long does the light take?"],
+  ["12", "12s", "The first runner needs 5 s and the second 7 s. Together?"],
+  ["3", "3h", "When does the train arrive, counted from noon?"],
+  ["2", "2l", "Find the capacity of the jug."],
+  ["5", "5м", "Найдите длину верёвки: 2м + 3м."],
+  ["5", "5м", "Сколько метров ткани осталось?"],
+  ["7", "7ч", "Сколько времени шёл поезд?"],
+  ["5", "5m", "İpin uzunluğunu tapın: 2m + 3m."],
+  ["5", "5m", "Neçə metr parça qaldı?"],
+  ["30", "30m", "A snail climbs 10m + 20m. Total?"],
+  ["7", "7l", "3l + 4l su qarışdırıldı."],
+  // Any story may be about the unit.
+  ["12", "12m", "Ali runs 5m + 7m. How much is that?"],
+  ["8", "8g", "4g + 4g of gold is melted together."],
+  ["4", "4m", "A rod is cut: 6m - 2m."],
+  ["7", "7м", "10м - 3м ткани"],
+  ["5", "5с", "Поезд проехал тоннель за 2с + 3с."],
+  // Neither can be told: as it always was.
+  ["5", "5m", "What is the answer?"],
+  ["12", "12s", "Read the clock."]
+];
+
+describe("a number without the letter behind it", () => {
+  for (const [bare, key, question] of letterIsAlgebra) {
+    test(`"${bare}" is wrong for "${key}": ${question}`, () => {
+      assert.equal(answersMatch(bare, key, question), false);
+      assert.equal(answersMatch(key, key, question), true);
+      assert.equal(answersMatch(`${bare} ${key.slice(bare.length)}`, key, question), true);
+    });
+  }
+  for (const [bare, key, question] of letterIsUnit) {
+    test(`"${bare}" is right for "${key}": ${question}`, () => assert.equal(answersMatch(bare, key, question), true));
+  }
+});

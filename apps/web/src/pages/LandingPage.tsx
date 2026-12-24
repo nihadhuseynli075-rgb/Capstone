@@ -3,6 +3,7 @@ import { Ascent } from "../components/Ascent";
 import { IconCheck } from "../components/icons";
 import { LanguageSelect, ThemeToggle } from "../components/SiteControls";
 import { SubjectShortcuts } from "../components/SubjectShortcuts";
+import { TimeUpNotice } from "../components/TimeUpNotice";
 import { useAuth } from "../features/auth/AuthContext";
 import { Wordmark } from "../lib/brand";
 import { useLanguage } from "../lib/i18n";
@@ -18,7 +19,7 @@ import "../styles/landing.css";
  */
 export function LandingPage() {
   const { t } = useLanguage();
-  const { configured } = useAuth();
+  const { configured, ready } = useAuth();
 
   return (
     <div className="landing-page">
@@ -55,6 +56,8 @@ export function LandingPage() {
       </header>
 
       <main>
+        {ready && <TimeUpNotice userId={null} path="/" />}
+
         <section className="landing-hero">
           <div className="landing-left">
             <p className="landing-label">{t("landing.label")}</p>

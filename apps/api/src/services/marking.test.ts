@@ -400,6 +400,33 @@ describe("compareToPrevious", () => {
   });
 });
 
+describe("a very short test, and one handed in late (24 Dec 2026)", () => {
+  const current = { percentage: 100, totalMarks: 10, totalQuestions: 10, difficultyMode: "medium" as const };
+  const short = { ...current, totalMarks: 4, totalQuestions: 4 };
+  const nothing = { isPersonalBest: false, matchedBest: false };
+
+  test("neither is a new personal best", () => {
+    const history = [summary({ percentage: 10 })];
+    assert.partialDeepStrictEqual(compareToPrevious(short, history), nothing);
+    assert.partialDeepStrictEqual(compareToPrevious({ ...current, late: true }, history), nothing);
+    // As long as the shortest test the builder makes, it counts.
+    assert.equal(compareToPrevious({ ...short, totalMarks: 5, totalQuestions: 5 }, history).isPersonalBest, true);
+  });
+
+  test("neither is a best to beat", () => {
+    const history = [summary({ percentage: 100, totalQuestions: 1 }), summary({ percentage: 100, late: true })];
+    assert.deepEqual(compareToPrevious({ ...current, percentage: 40 }, history), {
+      isPersonalBest: true,
+      matchedBest: false,
+      previousBest: null
+    });
+  });
+
+  test("one that does not say how many questions it had is counted", () => {
+    assert.equal(compareToPrevious({ ...current, percentage: 40 }, [summary({ percentage: 60, totalQuestions: 0 })]).isPersonalBest, false);
+  });
+});
+
 describe("tests with a question a student wrote", () => {
   // The answer key of such a test is its maker's own, so the figure it gives
   // says nothing about how the student does against the bank (BUG-052).

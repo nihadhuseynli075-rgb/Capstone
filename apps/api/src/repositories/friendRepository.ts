@@ -8,7 +8,7 @@ import type {
   FriendsOverview,
   SentFriendRequest
 } from "@grade9/shared";
-import { cleanName, isReadableName, isReservedName } from "@grade9/shared";
+import { cleanName, handedInLate, isReadableName, isReservedName } from "@grade9/shared";
 import { isUuid } from "../lib/ids";
 import { PublicError } from "../lib/publicError";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
@@ -240,12 +240,13 @@ async function submittedTests(studentKeys: string[]): Promise<Map<string, Submit
   while (total === null || read < total) {
     const { data, error, count } = await client()
       .from("test_attempts")
-      // topic_ids tells a test with a question the student wrote (see
-      // countsForProgress). It is a column of the first migration, so this
-      // read works on a database that has not run 0020.
-      .select("student_key, score, total_marks, total_questions, percentage, difficulty_mode, submitted_at, topic_ids", {
-        count: "exact"
-      })
+      // topic_ids tells a test with a question the student wrote, and the two
+      // times a late one (see countsForProgress). They are columns of the
+      // first migration, so this read works on a database that has not run 0020.
+      .select(
+        "student_key, score, total_marks, total_questions, percentage, difficulty_mode, submitted_at, topic_ids, time_limit_minutes, time_taken_seconds",
+        { count: "exact" }
+      )
       .in("student_key", studentKeys)
       .not("submitted_at", "is", null)
       .order("submitted_at", { ascending: false })
@@ -266,7 +267,12 @@ async function submittedTests(studentKeys: string[]): Promise<Map<string, Submit
         percentage: Number(row.percentage ?? 0),
         difficultyMode: row.difficulty_mode as DifficultyMode,
         submittedAt: row.submitted_at as string,
-        topicIds: (row.topic_ids ?? []) as string[]
+        topicIds: (row.topic_ids ?? []) as string[],
+        late: handedInLate({
+          timeLimitMinutes: (row.time_limit_minutes ?? null) as number | null,
+          timeTakenSeconds: (row.time_taken_seconds ?? 0) as number,
+          submittedAt: row.submitted_at as string
+        })
       });
       byStudent.set(row.student_key as string, tests);
     }

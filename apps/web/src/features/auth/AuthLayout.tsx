@@ -62,7 +62,7 @@ export function AuthLayout({
         <div className="auth-card">
           <header className="auth-card-head">
             <h1>{title}</h1>
-            <p>{subtitle}</p>
+            {subtitle && <p>{subtitle}</p>}
           </header>
 
           {children}

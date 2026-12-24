@@ -71,16 +71,20 @@ dashboard shows a banner, so this is never a silent surprise.
    test and all its answers in one step, so a database that stops in between
    cannot leave a result half saved. The API works without it too: it then
    saves in several steps, and looks for the function again every five
-   minutes.) On a project that has `0001`-`0017` already, these five on their
+   minutes. `0023` lets an admin who takes a student-made test off the public
+   list keep it off until they allow it again, and tell its maker; it may be
+   run before or after the API is deployed.) On a project that has
+   `0001`-`0017` already, these six on their
    own are enough, in this order and one file at a time:
    [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql) first, on
    its own, once the API and the web app from the same commit are deployed;
    then
    [`0018_private_avatars.sql`](supabase/migrations/0018_private_avatars.sql),
    [`0020_student_tests_and_reports.sql`](supabase/migrations/0020_student_tests_and_reports.sql),
-   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql)
+   [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql),
+   [`0022_private_picture_list_and_test_counts.sql`](supabase/migrations/0022_private_picture_list_and_test_counts.sql)
    and
-   [`0022_private_picture_list_and_test_counts.sql`](supabase/migrations/0022_private_picture_list_and_test_counts.sql).
+   [`0023_tests_taken_off_the_list.sql`](supabase/migrations/0023_tests_taken_off_the_list.sql).
 6. Under **Authentication → Providers**, make sure Email is enabled. Google is
    optional and has its own steps, below.
 7. Restart the API. `GET /health` should now report `"storageMode": "supabase"`.
@@ -425,7 +429,8 @@ Built and working:
 - Student accounts: registration and sign-in, with email or with Google
 - A profile page: photo, name, password, connecting Google, and deleting the
   account with everything in it
-- Guest history is moved onto the account the first time someone signs in
+- Guest history is moved onto the account the first time someone signs in, once
+  they have said that the tests are theirs
 - Friends: ask by email or username, accept or decline, and see each friend's
   test figures beside your own. Checklist for trying it by hand:
   [docs/testing-friends.md](docs/testing-friends.md)

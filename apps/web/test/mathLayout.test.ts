@@ -17,7 +17,8 @@ import { splitReply, withoutMarkdown, replyParagraphs } from "../src/components/
 const unneeded: [RegExp, string][] = [
   [/\.css$/, ""],
   [/services\/apiClient\.ts$/, "export class ApiError extends Error {}"],
-  [/services\/testsApi\.ts$/, "export const explainQuestion = undefined;"]
+  [/services\/testsApi\.ts$/, "export const explainQuestion = undefined;"],
+  [/lib\/examSession\.ts$/, "export const askingNow = undefined, loadExplained = undefined, saveExplained = undefined;"]
 ];
 registerHooks({
   load: (url, context, nextLoad) => {

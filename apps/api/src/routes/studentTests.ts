@@ -243,9 +243,19 @@ studentTestsRouter.put("/:id", async (request, response, next) => {
       const now = version.data.updatedAt ? await getTest(request.params.id) : null;
       if (now?.ownerId === me) {
         // What is there is what was sent: this same save got through before,
-        // and only its answer was lost.
-        const { id: _id, ownerId: _ownerId, createdAt: _createdAt, updatedAt: _updatedAt, ...saved } = now;
-        if (isDeepStrictEqual(saved, checked.draft)) return response.json({ test: now });
+        // and only its answer was lost. One that an admin took off the public
+        // list was saved for friends, whatever was sent (see updateTest).
+        const { id: _id, ownerId: _ownerId, createdAt: _createdAt, updatedAt: _updatedAt, takenDownAt, ...saved } = now;
+        const sent = takenDownAt ? { ...checked.draft, visibility: "friends" } : checked.draft;
+        if (isDeepStrictEqual(saved, sent)) return response.json({ test: now });
+        // Opened before the admin took it off the list: said as what it is, not as a change in another tab.
+        if (takenDownAt && version.data.updatedAt && Date.parse(version.data.updatedAt) < Date.parse(takenDownAt)) {
+          return response.status(409).json({
+            code: "taken-down",
+            message:
+              "An admin took this test off the public list because of a mistake. You can correct it and use it yourself."
+          });
+        }
         return response.status(409).json({
           code: "changed",
           message: "This test was changed in another tab or on another device since you opened it."

@@ -15,6 +15,7 @@ export interface CardTest {
   visibility: TestVisibility;
   timeLimitMinutes: number | null;
   questionCount: number;
+  takenDownAt?: string | null;
   author?: FriendPerson;
 }
 
@@ -48,6 +49,7 @@ export function StudentTestCard({ test, actions, showVisibility = false }: {
             </span>
           )}
         </p>
+        {showVisibility && test.takenDownAt && <p className="student-test-note">{t("mytests.takenDown")}</p>}
         {test.author && (
           <div className="student-test-author" aria-label={fill(t("mytests.by"), { name: test.author.fullName })}>
             <PersonLabel person={test.author} size={28} />

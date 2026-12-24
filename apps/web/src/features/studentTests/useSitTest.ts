@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { navigate } from "../../app/router";
-import { isStillOpen, loadActiveTest, saveStartedTest } from "../../lib/examSession";
+import { paperToResume, saveStartedTest } from "../../lib/examSession";
 import { useLanguage } from "../../lib/i18n";
 import { peekIdentity } from "../../lib/studentKey";
 import { paperTitle } from "../../lib/testText";
@@ -31,8 +31,8 @@ export function useSitTest() {
 
   /** Asks before a test the student is in the middle of is replaced, in the words of its box (ResumeTestBanner). */
   function mayReplace(): boolean {
-    const paper = loadActiveTest();
-    if (!paper || !isStillOpen(paper, Date.now())) return true;
+    const paper = paperToResume();
+    if (!paper) return true;
 
     const total = paper.test.questions.length;
     const answered = paper.test.questions.filter((item) => (paper.answers[item.id] ?? "").trim().length > 0).length;

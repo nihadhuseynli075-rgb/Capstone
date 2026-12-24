@@ -7,7 +7,7 @@ export class ApiError extends Error {
    * What kind of failure this is, where the status alone is not enough.
    *
    * Three different 409s come back from submitting a test - already marked,
-   * still being marked, and out of time - and each wants something different
+   * still being marked, and (from an older API) out of time - and each wants something different
    * from the browser. The message is written for a person to read, so it is
    * the wrong thing to branch on.
    */

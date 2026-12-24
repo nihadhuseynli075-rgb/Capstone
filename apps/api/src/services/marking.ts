@@ -258,7 +258,8 @@ export function isScored(attempt: { totalMarks: number }): boolean {
  *
  * So is a test with a question the student wrote (see countsForProgress): its
  * answer key is its maker's, so it is not measured against the bank's tests,
- * and they are not measured against it.
+ * and they are not measured against it. A very short test and one handed in
+ * late are left out in the same way.
  */
 export function compareToPrevious(
   current: {
@@ -268,6 +269,8 @@ export function compareToPrevious(
     difficultyMode: AttemptSummary["difficultyMode"];
     /** The topics the paper held. Optional: a caller that does not know them compares as it always did. */
     topicIds?: readonly string[];
+    /** Whether it came after its time was up (see handedInLate). */
+    late?: boolean;
   },
   history: AttemptSummary[]
 ): AttemptComparison {

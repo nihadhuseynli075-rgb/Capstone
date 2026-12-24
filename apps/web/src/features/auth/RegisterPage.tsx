@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { birthYearProblem, latestAccountBirthYear, parseBirthYear } from "@grade9/shared";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { latestAccountBirthYear, parseBirthYear } from "@grade9/shared";
 import { replaceRoute, useRouteParam } from "../../app/router";
 import { fill, useLanguage } from "../../lib/i18n";
 import { emailProblemText, errorText, nameProblemText, passwordProblemText, type Message } from "../profile/profileText";
@@ -8,7 +8,7 @@ import { useAuth } from "./AuthContext";
 import { AuthDivider, AuthLayout, Field, NewTabLink, PasswordField, focusFirstError } from "./AuthLayout";
 import { GoogleButton } from "./GoogleButton";
 import { strengthText } from "./authText";
-import { emailProblem, nameProblem, passwordProblem, passwordStrength } from "./authValidation";
+import { birthYearStep, emailProblem, nameProblem, passwordProblem, passwordStrength } from "./authValidation";
 import { rememberTypedEmail, safeReturnPath, signInRoute } from "./returnPath";
 
 /** A sentence from the dictionary with links put in its {placeholders}, wherever each language has them. */
@@ -43,6 +43,11 @@ export function RegisterPage() {
   // Nothing has been sent, and the form is replaced by the way to practise
   // without an account.
   const [tooYoung, setTooYoung] = useState(false);
+  // The year typed is shown back once before anything goes on, whatever year it
+  // is, so that one wrong digit does not cost an account. The year last said to
+  // be right is not asked about again.
+  const [askingYear, setAskingYear] = useState<number | null>(null);
+  const rightYear = useRef<number | null>(null);
 
   // Signed in: the form's step in the history becomes the page that asked for
   // the sign-in, so Back goes to wherever the student was before it (see LoginPage).
@@ -50,23 +55,26 @@ export function RegisterPage() {
     if (user) replaceRoute(returnTo);
   }, [user, returnTo]);
 
+  // The question takes the form's place, so focus goes to it, and on a Yes to
+  // the heading of what follows. A No puts it in the year's box (below).
+  const asked = useRef(false);
+  useEffect(() => {
+    if (askingYear === null && !asked.current) return;
+    asked.current = askingYear !== null;
+    if (askingYear === null && rightYear.current === null) return;
+    const heading = document.querySelector<HTMLElement>("h1");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.classList.add("route-focus");
+    heading?.focus({ preventScroll: true });
+  }, [askingYear]);
+
   const strength = passwordStrength(password);
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function handleSubmit(event?: React.FormEvent) {
+    event?.preventDefault();
 
-    // Too young for an account: nothing is sent, whatever else the form
-    // holds, and what was typed is let go rather than kept on the page.
     const year = parseBirthYear(birthYear);
-    const yearIssue = year === null ? "invalid" : birthYearProblem(year);
-
-    if (yearIssue === "too-young") {
-      setFullName("");
-      setEmail("");
-      setPassword("");
-      setTooYoung(true);
-      return;
-    }
+    const yearStep = birthYearStep(birthYear, rightYear.current);
 
     // The same problem names the profile page words, so the two pages agree
     // about what is wrong and say it in the same language.
@@ -76,7 +84,7 @@ export function RegisterPage() {
 
     const errors: typeof fieldErrors = {
       fullName: nameIssue ? { text: (t) => nameProblemText(nameIssue, t) } : undefined,
-      birthYear: yearIssue ? { text: (t) => t("auth.errBirthYear") } : undefined,
+      birthYear: yearStep === "invalid" ? { text: (t) => t("auth.errBirthYear") } : undefined,
       email: emailIssue ? { text: (t) => emailProblemText(emailIssue, t) } : undefined,
       password: passwordIssue ? { text: (t) => passwordProblemText(passwordIssue, t) } : undefined
     };
@@ -89,6 +97,22 @@ export function RegisterPage() {
         errors.email && "register-email",
         errors.password && "register-password"
       );
+      return;
+    }
+
+    if (yearStep === "ask") {
+      setFormError(null);
+      setAskingYear(year);
+      return;
+    }
+
+    // Too young for an account: nothing is sent, and what was typed is let go
+    // rather than kept on the page.
+    if (yearStep === "too-young") {
+      setFullName("");
+      setEmail("");
+      setPassword("");
+      setTooYoung(true);
       return;
     }
 
@@ -123,6 +147,37 @@ export function RegisterPage() {
   if (user) return null;
 
   if (tooYoung) return <TooYoungNotice />;
+
+  if (askingYear !== null) {
+    return (
+      <AuthLayout title={fill(t("auth.checkYear"), { year: askingYear })} subtitle="" footer={null}>
+        <div className="auth-form">
+          <button
+            type="button"
+            className="primary-button auth-submit"
+            onClick={() => {
+              rightYear.current = askingYear;
+              setAskingYear(null);
+              void handleSubmit();
+            }}
+          >
+            {t("auth.checkYearYes")}
+          </button>
+          <button
+            type="button"
+            className="ghost-button auth-submit"
+            onClick={() => {
+              rightYear.current = null;
+              setAskingYear(null);
+              focusFirstError("register-birth-year");
+            }}
+          >
+            {t("auth.checkYearNo")}
+          </button>
+        </div>
+      </AuthLayout>
+    );
+  }
 
   // Confirmation is on for this project, so signing up ends here rather than on
   // the main page. Saying nothing would look like the sign-up simply failed.

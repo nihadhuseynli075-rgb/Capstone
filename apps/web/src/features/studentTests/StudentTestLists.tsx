@@ -136,7 +136,10 @@ export function MyTestsPanel() {
                   actions={
                     confirming === test.id ? (
                       <div className="friend-confirm" role="group" aria-label={test.title}>
-                        <p>{fill(t("mytests.deleteConfirm"), { title: test.title })}</p>
+                        <p>
+                          {fill(t("mytests.deleteConfirm"), { title: test.title })}
+                          {test.items.some((item) => item.kind === "own" && item.imageUrl) && ` ${t("mytests.deletePictures")}`}
+                        </p>
                         <div className="friend-confirm-actions">
                           <button type="button" className="danger-button danger-solid" disabled={busy} onClick={() => void remove(test.id)}>
                             {t("mytests.deleteYes")}

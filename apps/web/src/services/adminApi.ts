@@ -209,11 +209,15 @@ export function setReportStatus(id: string, status: ReportStatus): Promise<{ rep
   });
 }
 
-/** Takes the student-made test a report came from back to its maker's friends only. */
-export function unpublishReportedTest(
-  id: string
-): Promise<{ studentTest: { id: string; title: string; visibility: "friends" | "public" } }> {
-  return apiRequest(`/api/admin/reports/${encodeURIComponent(id)}/unpublish`, {
+/**
+ * Changes the student-made test a report came from: "unpublish" takes it back
+ * to its maker's friends only and marks it, "allow-public" clears the mark.
+ */
+export function changeReportedTest(
+  id: string,
+  change: "unpublish" | "allow-public"
+): Promise<{ studentTest: NonNullable<QuestionReport["studentTest"]> }> {
+  return apiRequest(`/api/admin/reports/${encodeURIComponent(id)}/${change}`, {
     method: "POST",
     token: getAdminToken() ?? undefined
   });

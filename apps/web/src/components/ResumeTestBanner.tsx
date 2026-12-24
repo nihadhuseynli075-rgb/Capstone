@@ -1,16 +1,6 @@
 import { useEffect, useState } from "react";
 import { navigate } from "../app/router";
-import { fill } from "../features/friends/fill";
-import {
-  clearActiveTest,
-  closesAt,
-  deadlineOf,
-  dropPastPaper,
-  loadActiveTest,
-  paperToOffer,
-  subscribeToPapers,
-  type ActiveTest
-} from "../lib/examSession";
+import { clearActiveTest, deadlineOf, paperToResume, subscribeToPapers, type ActiveTest } from "../lib/examSession";
 import { findHandIn } from "../lib/handedIn";
 import { useLanguage } from "../lib/i18n";
 import { paperTitle } from "../lib/testText";
@@ -27,51 +17,33 @@ const LOOK_AGAIN_MS = 30_000;
  * replaced the old one without a word. The dashboard, the builder and the lists
  * of student-made tests show this whenever a paper is waiting, and say what starting another one does to it.
  *
- * A timed paper left until its time ran out is not offered. The API refuses
- * it, so resuming it only ever led to being told the time was up. The banner
- * says so at once instead, points to a new test, and forgets the paper. On the
- * builder (`inBuilder`) the new test is started right below, so it says that
- * rather than offering a button to the page it is on. A paper handed in on
- * time and left while it was being marked is still offered: if that hand-in
- * fails, resuming sends it again, and the API takes it. Whether it is marked
- * by now is asked first. Its hand-in may also never have reached the API, so
- * once its time is up the box says that rather than "in progress".
+ * A timed paper whose time is over is not offered: it is handed in by itself,
+ * and TimeUpNotice, on every page, says so. A paper handed in and left while it
+ * was being marked is still offered, since that hand-in can fail. Whether it
+ * is marked by now is asked first.
  */
-export function ResumeTestBanner({ inBuilder = false }: { inBuilder?: boolean }) {
+export function ResumeTestBanner() {
   const { t, tn } = useLanguage();
 
-  const [paper, setPaper] = useState<ActiveTest | null>(() => loadActiveTest());
-  const [now, setNow] = useState(() => Date.now());
-  const closing = paper === null ? null : closesAt(paper);
-  const expired = closing !== null && now >= closing;
+  const [paper, setPaper] = useState<ActiveTest | null>(paperToResume);
 
-  // A banner left on screen while the time runs out stops offering the paper then.
+  // Always read again: a pause, a resume or a hand-in in another tab changes
+  // the paper, another one can come while this is on screen (a test whose
+  // start took long, or one left behind by a tab that has closed), and the
+  // time of this one can run out.
   const timeUp = paper === null || paper.pausedAt !== undefined ? null : deadlineOf(paper);
-  useEffect(() => {
-    if (closing === null || expired) return;
-    const next = timeUp !== null && now < timeUp ? timeUp : closing;
-    const timer = window.setTimeout(() => setNow(Date.now()), next - Date.now());
-    return () => window.clearTimeout(timer);
-  }, [closing, timeUp, expired, now]);
-
-  // Nothing can be done with the paper now, so it is not kept to be met again
-  // on the next visit, unless another tab goes on with it.
-  useEffect(() => {
-    if (expired && paper) setPaper(dropPastPaper(paper));
-  }, [expired, paper]);
-
-  // Another paper can come while this is on screen: a test whose start took
-  // long, or one left behind by a tab that has closed.
   const waiting = paper === null;
   useEffect(() => {
-    const look = () => setPaper(paperToOffer);
+    const look = () => setPaper(paperToResume());
     const stop = subscribeToPapers(look);
     const timer = waiting ? window.setInterval(look, LOOK_AGAIN_MS) : undefined;
+    const atEnd = timeUp === null ? undefined : window.setTimeout(look, timeUp - Date.now());
     return () => {
       stop();
       window.clearInterval(timer);
+      window.clearTimeout(atEnd);
     };
-  }, [waiting]);
+  }, [waiting, timeUp]);
 
   // A paper already sent in, from before this page was opened: what became of
   // it. Nothing is offered until that is known.
@@ -102,26 +74,6 @@ export function ResumeTestBanner({ inBuilder = false }: { inBuilder?: boolean })
   // The paper's name in the site language, as the exam page shows it.
   const title = paperTitle(paper.test, t, tn);
 
-  if (expired) {
-    return (
-      <section className="resume-banner" aria-label={t("exam.expiredTitle")}>
-        <div>
-          <strong>{t("exam.expiredTitle")}</strong>
-          <p>
-            {fill(t("exam.expiredBody"), { title })}
-            {inBuilder && ` ${t("exam.expiredStartBelow")}`}
-          </p>
-        </div>
-
-        {!inBuilder && (
-          <button type="button" className="primary-button" onClick={() => navigate("/build")}>
-            {t("exam.newTest")}
-          </button>
-        )}
-      </section>
-    );
-  }
-
   if (sent === "marking") {
     return (
       <section className="resume-banner" aria-label={title}>
@@ -129,21 +81,6 @@ export function ResumeTestBanner({ inBuilder = false }: { inBuilder?: boolean })
           <strong>{title}</strong>
           <p>{t("results.stillSaving")}</p>
         </div>
-      </section>
-    );
-  }
-
-  if (sent !== null && timeUp !== null && now >= timeUp) {
-    return (
-      <section className="resume-banner" aria-label={t("exam.unsentTitle")}>
-        <div>
-          <strong>{t("exam.unsentTitle")}</strong>
-          <p>{fill(t("exam.unsentBody"), { title })}</p>
-        </div>
-
-        <button type="button" className="primary-button" onClick={() => navigate("/exam")}>
-          {t("exam.retry")}
-        </button>
       </section>
     );
   }

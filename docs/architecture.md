@@ -108,7 +108,9 @@ and timer controls would have been three ways to say the same thing.
 **A preset mixes in easier questions.** Medium takes easy questions and Hard all
 three levels, the test's own level first (`difficultyMix`, `takeMixed`). Drawing
 only its own level, a Hard test of a bank with two hard questions was two
-questions long (Nihad's testers, 25 Nov 2026).
+questions long (Nihad's testers, 25 Nov 2026). A level the chosen subject and
+topics have no question of cannot be chosen in the builder. A test asked for at
+such a level all the same is recorded as custom (`recordedDifficultyMode`).
 
 **Custom tests can keep to one difficulty.** Custom mode also has a
 "question difficulty" choice: Mixed (every difficulty, as before) or Easy,
@@ -138,6 +140,17 @@ different mode, not a tweak to this one.
 **Best attempt is weighted.** A 10/10 easy test should not outrank 45/50 hard, so
 attempts are ranked by percentage weighted for difficulty and test length rather
 than raw percentage. The formula is `attemptScoreValue` in the shared package.
+Some tests are in the history but not in the best score, the average or what
+friends see: one with a question a student wrote, one with fewer than 5
+questions, and one handed in late (`countsForProgress`).
+
+**A late test is marked, and marked as late.** A timed test that reaches the API
+after its time and a minute's grace is saved like any other, with "Handed in
+late" on it and the limit as its time (`handedInLate`, `shownTime`). The
+browser keeps the answers for 14 days after the time ran out and hands them in
+by itself, from any page, once there is a connection. The API cannot check that
+the answers were not changed after the time ran out, which is why such a test
+does not count. Tests handed in before 24 December 2026 are never late.
 
 **Short-answer marking is deliberately dumb.** It ignores capitals and extra
 spaces, and nothing else. Anything cleverer starts marking wrong answers correct,

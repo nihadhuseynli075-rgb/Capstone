@@ -1,8 +1,8 @@
 import { useId, useMemo, useRef, useState } from "react";
-import type { ExplainTurn } from "@grade9/shared";
 import { explainLimits } from "@grade9/shared";
 import { hasWord, isAzerbaijani, MathText } from "../../components/MathText";
 import { replyParagraphs, withoutMarkdown, type ReplyPiece } from "../../components/replyMath";
+import { askingNow, loadExplained, saveExplained, type ShownTurn } from "../../lib/examSession";
 import { useLanguage, type TranslationKey } from "../../lib/i18n";
 import { testErrorText } from "../../lib/testText";
 import { ApiError } from "../../services/apiClient";
@@ -122,9 +122,11 @@ export function WrittenFeedback({ text, subjectId }: { text: string; subjectId?:
  * what was wrong and why the right answer is right, and the student can ask
  * about what they still do not follow.
  *
- * What is shown of the exchange is kept here and is gone when the page is
- * left. The API keeps its own copy of the replies, which is what the next
- * reply follows on from, and counts them: nothing is sent back to it.
+ * What is shown of the exchange is kept in this tab, for this student only,
+ * so a reload or a way back to the result shows it again (loadExplained). The
+ * API keeps its own copy of the replies, which is what the next reply follows
+ * on from, and counts them: nothing is sent back to it. When it has fewer
+ * than the page shows (it was restarted), the page says so above the reply.
  */
 export function AskAi({
   attemptId,
@@ -140,22 +142,30 @@ export function AskAi({
 }) {
   const { language, t } = useLanguage();
   const id = useId();
-  const [turns, setTurns] = useState<ExplainTurn[]>([]);
+  const [turns, setTurns] = useState<ShownTurn[]>(() => loadExplained(attemptId, position));
   const [ask, setAsk] = useState("");
   const [waiting, setWaiting] = useState(false);
   // Set as the request goes, ahead of the state, so a second press in the
   // same moment does not pay for a second reply.
   const waitingRef = useRef(false);
   const [error, setError] = useState<unknown>(null);
+  // Only one request at a time, so this is the exchange as it is on the page.
+  const shown = useRef(turns);
 
   async function send(question: string) {
     if (waitingRef.current) return;
     waitingRef.current = true;
     setWaiting(true);
     setError(null);
+    const askedBy = askingNow();
     try {
-      const { reply } = await explainQuestion(attemptId, { position, language, question });
-      setTurns((current) => [...current, { question, reply: reply.slice(0, explainLimits.maxReply) }]);
+      const { reply, earlier } = await explainQuestion(attemptId, { position, language, question });
+      // An API that predates it does not say, and then nothing is said here.
+      const forgotten = typeof earlier === "number" && earlier < shown.current.length;
+      const turn: ShownTurn = { question, reply: reply.slice(0, explainLimits.maxReply), ...(forgotten ? { forgotten } : {}) };
+      shown.current = [...shown.current, turn];
+      setTurns(shown.current);
+      saveExplained(askedBy, attemptId, position, turn);
       // Only the words that were sent: the next question may have been typed
       // while this one was being answered.
       setAsk((current) => (current.trim() === question ? "" : current));
@@ -194,6 +204,7 @@ export function AskAi({
                 {turn.question}
               </p>
             )}
+            {turn.forgotten && <p className="ask-ai-note">{t("ai.forgotten")}</p>}
             <Reply text={turn.reply} subjectId={subjectId} />
           </div>
         ))}

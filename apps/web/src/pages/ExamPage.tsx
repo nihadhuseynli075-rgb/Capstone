@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SubmittedAnswer } from "@grade9/shared";
 import { canPause, decodeAnswerSet, encodeAnswerSet, writtenAnswerMaxLength } from "@grade9/shared";
 import { MathText } from "../components/MathText";
 import { PassageText, PromptText } from "../components/PromptText";
@@ -9,20 +8,24 @@ import { useAuth } from "../features/auth/AuthContext";
 import { SignInToFinishButton } from "../features/auth/SignInToFinishButton";
 import { fill } from "../features/friends/fill";
 import {
+  answersToSend,
   clearActiveTest,
   deadlineOf,
   forgetResultsDue,
   hasNoRoomFor,
   holdPaper,
+  isTimeUp,
   loadActiveTest,
   loadLastResult,
   markHandedIn,
   markResultsDue,
+  outlastsTab,
   saveActiveTest,
   saveLastResult,
   savePause,
   saveProgress,
   secondsLeftOn,
+  secondsTaken,
   takeActiveTest,
   takeResultsDue,
   type ActiveTest
@@ -35,11 +38,15 @@ import { questionLang, subjectLang } from "../lib/textLang";
 import { ApiError } from "../services/apiClient";
 import { fetchAttempt, isAccountNotReady, isNotYours, setTestPaused, submitTest, type HandedIn } from "../services/testsApi";
 
+/** How often a paper whose time is over, and that did not get through, is sent again by itself. */
+const SEND_AGAIN_MS = 30_000;
+
 /**
- * Refusals that no amount of resending changes: out of time, or a paper that
- * is not this student's (a 403) or no longer exists (a 404, as after an API
- * in memory mode restarts). Offering "try again" for these only strands the
- * student on a paper they cannot put down.
+ * Refusals that no amount of resending changes: out of time (only from an API
+ * that still refuses late tests), or a paper that is not this student's (a 403)
+ * or no longer exists (a 404, as after an API in memory mode restarts).
+ * Offering "try again" for these only strands the student on a paper they
+ * cannot put down.
  *
  * Not a 403 that only says the account is not ready yet (isAccountNotReady):
  * a new account still to give its year, or a paper sat as a guest that the
@@ -53,6 +60,10 @@ function isFinalRefusal(cause: unknown): boolean {
   if (!(cause instanceof ApiError)) return false;
   if (isAccountNotReady(cause)) return false;
   return cause.code === "time-expired" || cause.status === 403 || cause.status === 404;
+}
+
+function statusOf(cause: unknown): number | null {
+  return cause instanceof ApiError ? cause.status : null;
 }
 
 /** Words as a teacher would count them: runs of letters or digits, in any script. */
@@ -138,8 +149,8 @@ export function ExamPage() {
     };
   }, []);
 
-  // Set once the paper is over - marked, found already marked, or out of time -
-  // and its saved copy cleared. Saving after that would put a finished paper
+  // Set once the paper is over - marked, found already marked, or refused for
+  // good - and its saved copy cleared. Saving after that would put a finished paper
   // back, to be reopened on the next visit to this page.
   const closedRef = useRef(false);
 
@@ -192,7 +203,8 @@ export function ExamPage() {
   // The countdown fires once when it reaches zero and then leaves it alone.
   // Without this the timer retries the same failing request on every tick, so a
   // test the server will not accept turns into a request a second, for as long
-  // as the page is left open. One attempt, then a button.
+  // as the page is left open. After it come the button, and a try every half
+  // minute (see waitsToSend).
   const autoSubmitRef = useRef(false);
 
   useEffect(() => {
@@ -349,7 +361,7 @@ export function ExamPage() {
   }, [paused]);
 
   const handleSubmit = useCallback(
-    async (reason: "manual" | "time-up") => {
+    async (reason: "manual" | "time-up" | "again") => {
       if (!active || submittedRef.current) return;
 
       // Sent now it would only be refused as somebody else's.
@@ -360,25 +372,16 @@ export function ExamPage() {
 
       submittedRef.current = true;
       setSubmitting(true);
-      setError(null);
+      // Sent again by itself, the message stays until something changes, or it
+      // would be read out every time.
+      if (reason !== "again") setError(null);
 
-      // Noted on the saved paper before it goes. A timed paper taken in on
-      // time is taken again after its time runs out, as the retry of a hand-in
-      // whose save failed, so the resume banner keeps offering it after this.
+      // Noted on the saved paper before it goes, so that a page opened later
+      // asks what became of it first.
       markHandedIn(active.test.id, Date.now());
 
-      const payload: SubmittedAnswer[] = active.test.questions.map((question, index) => ({
-        questionId: question.id,
-        // The paper's own numbering, which survives the question being deleted
-        // from the bank while this test is open.
-        position: index,
-        // Cut to what the API accepts. The boxes keep to it, but an answer
-        // can also come back from saved progress, and one too long gets the
-        // whole paper refused on every retry.
-        answer: (answers[question.id] ?? "").slice(0, writtenAnswerMaxLength)
-      }));
-
-      const timeTakenSeconds = Math.max(0, Math.round((Date.now() - active.startedAt - (active.pausedMs ?? 0)) / 1000));
+      const payload = answersToSend({ test: active.test, answers });
+      const timeTakenSeconds = secondsTaken(active);
       const giveUpAt = Date.now() + STILL_MARKING_MAX_WAIT_MS;
 
       // Sends the paper, and sends it again while another hand-in of it is
@@ -459,10 +462,11 @@ export function ExamPage() {
           return;
         }
 
-        // Out of time, or a paper the server will never take from this
-        // student: nothing was saved and nothing can be. Say so once and offer
-        // the way out, rather than a retry button that cannot work and a paper
-        // that cannot be left without an "are you sure".
+        // A paper the server will never take from this student, or out of time
+        // for an API that still refuses those: nothing was saved and nothing
+        // can be. Say so once and offer the way out, rather than a retry button
+        // that cannot work and a paper that cannot be left without an "are you
+        // sure".
         if (isFinalRefusal(cause)) {
           closedRef.current = true;
           clearActiveTest(active.test.id);
@@ -477,7 +481,12 @@ export function ExamPage() {
         // losing the paper to a dropped connection.
         submittedRef.current = false;
         setSubmitting(false);
-        setError({ cause, timeUp: reason === "time-up", noRoom: hasNoRoomFor(active.test.id) });
+        const failed = { cause, timeUp: isTimeUp(active, Date.now()), noRoom: hasNoRoomFor(active.test.id) };
+        setError((shown) =>
+          reason === "again" && shown !== null && statusOf(shown.cause) === statusOf(cause) && shown.noRoom === failed.noRoom
+            ? shown
+            : failed
+        );
       }
     },
     [active, answers]
@@ -522,8 +531,8 @@ export function ExamPage() {
 
   // A hidden tab has its timers throttled to about once a minute, and can have
   // them suspended altogether. The deadline can therefore pass without the
-  // interval noticing, and the paper arrives late enough for the server to
-  // refuse it. Re-reading the clock the instant the tab is looked at again
+  // interval noticing, and the paper arrives late enough not to count (see
+  // handedInLate). Re-reading the clock the instant the tab is looked at again
   // sends it as soon as it possibly can be.
   useEffect(() => {
     if (deadline === null) return;
@@ -547,6 +556,27 @@ export function ExamPage() {
     autoSubmitRef.current = true;
     void handleSubmit("time-up");
   }, [secondsLeft, paused, handleSubmit]);
+
+  // Its time is over and it did not get through: sent again by itself when the
+  // connection is back, when the page is looked at again, and now and then.
+  // The answers can no longer change, and the API takes a late test.
+  const waitsToSend = error !== null && error.timeUp && !dead && !signInEnded;
+  useEffect(() => {
+    if (!waitsToSend) return;
+    const again = () => void handleSubmit("again");
+    const onShown = () => {
+      if (!document.hidden) again();
+    };
+
+    window.addEventListener("online", again);
+    document.addEventListener("visibilitychange", onShown);
+    const timer = window.setInterval(again, SEND_AGAIN_MS);
+    return () => {
+      window.removeEventListener("online", again);
+      document.removeEventListener("visibilitychange", onShown);
+      window.clearInterval(timer);
+    };
+  }, [waitsToSend, handleSubmit]);
 
   // On a phone the question palette is a single scrolling strip rather than
   // fifty dots wrapped over seven rows, so moving through the paper has to drag
@@ -579,15 +609,20 @@ export function ExamPage() {
     // Paused, the strip is not on the page, and it comes back at its start.
   }, [currentIndex, paused]);
 
+  // Its time is over and it is saved in this browser: any page sends it from
+  // here on (TimeUpNotice), so leaving loses nothing and is not asked about.
+  const safeToLeave = waitsToSend && testId !== undefined && outlastsTab(testId);
+
   // A reload or a closed tab: the browser asks, in its own words. Leaving for
   // another page of the app never unloads it, so that is the guard's below.
   useEffect(() => {
+    if (safeToLeave) return;
     function warn(event: BeforeUnloadEvent) {
       if (!submittedRef.current) event.preventDefault();
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, []);
+  }, [safeToLeave]);
 
   // Leaving by Back, by the logo or by typing another address asks first while
   // the paper is open. The paper is kept whatever the answer, and the dashboard
@@ -599,7 +634,7 @@ export function ExamPage() {
   // Paused, the clock is not running, so the question does not say that it is.
   const timed = active !== null && active.test.settings.timeLimitMinutes !== null && !paused;
   const leaveText =
-    active === null
+    active === null || safeToLeave
       ? null
       : signInEnded
       ? t("exam.leaveConfirmEnded")
@@ -777,7 +812,9 @@ export function ExamPage() {
     error === null
       ? null
       : error.timeUp
-        ? fill(t("exam.timeUpFailed"), { reason: testErrorText(error.cause, t) })
+        ? statusOf(error.cause) === 0 && !error.noRoom
+          ? t("exam.timeUpSafe")
+          : fill(t("exam.timeUpFailed"), { reason: testErrorText(error.cause, t) })
         : testErrorText(error.cause, t);
 
   return (

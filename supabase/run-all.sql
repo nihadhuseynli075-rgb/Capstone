@@ -2,7 +2,7 @@
 --
 -- For a new project with nothing on it, paste this into the Supabase SQL editor
 -- (Dashboard -> SQL Editor -> New query) and run it once. It is migrations 0001
--- to 0022 concatenated in order, with nothing else added, so it stays the same
+-- to 0023 concatenated in order, with nothing else added, so it stays the same
 -- thing the numbered files say.
 --
 -- Not for a project that already has students on it: see the next section.
@@ -24,8 +24,8 @@
 -- until the API that knows about it is deployed. So do not run this file on
 -- such a project. If 0001-0017 are in, run 0019_age_checks.sql first, on its
 -- own, and then 0018_private_avatars.sql, 0020_student_tests_and_reports.sql,
--- 0021_pause_custom_tests.sql and 0022_private_picture_list_and_test_counts.sql,
--- one file for each run.
+-- 0021_pause_custom_tests.sql, 0022_private_picture_list_and_test_counts.sql and
+-- 0023_tests_taken_off_the_list.sql, one file for each run.
 --
 -- The whole thing is one transaction. If any statement fails, nothing is
 -- applied and the database is left exactly as it was, rather than half
@@ -2610,5 +2610,33 @@ revoke all on function public.complete_attempt(uuid, timestamptz, int, int, int,
   from public, anon, authenticated;
 grant execute on function public.complete_attempt(uuid, timestamptz, int, int, int, numeric, int, jsonb)
   to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 0023_tests_taken_off_the_list.sql
+-- ---------------------------------------------------------------------------
+
+-- Exampeak: remembering that an admin took a student's test off the public list.
+--
+-- Run this in the Supabase SQL editor on its own, after
+-- 0022_private_picture_list_and_test_counts.sql. On a project that already has
+-- students on it, do not run all of run-all.sql instead (see the README). It
+-- can be run before or after the API that knows about it is deployed: each
+-- works without the other. No test changes, and none is marked by this.
+--
+-- An admin could take a reported test off the public list, but nothing said so
+-- to the student who made it, and saving it again could publish it as it was.
+-- With this column the student is told, and the test cannot be published until
+-- the admin allows it again. Until this has been run a test is taken off the
+-- list as before, without the mark.
+--
+-- The table's rights stay as 0020 left them: only the API reads and writes it.
+--
+-- Every statement here is safe to run twice.
+
+alter table student_tests
+  add column if not exists taken_down_at timestamptz;
+
+comment on column student_tests.taken_down_at is
+  'When an admin took the test off the public list, or null. It cannot be published while this is set.';
 
 commit;

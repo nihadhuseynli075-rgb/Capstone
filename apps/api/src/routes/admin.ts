@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
-import type { ExamPassage, Passage, PassageDraft, QuestionDraft, QuestionReport, StudentQuestionType } from "@grade9/shared";
+import type {
+  ExamPassage,
+  Passage,
+  PassageDraft,
+  QuestionDraft,
+  QuestionReport,
+  StudentQuestionType,
+  StudentTest
+} from "@grade9/shared";
 import {
   aiQuestionLimits,
   decodeAnswerSet,
@@ -51,7 +59,7 @@ import { createRateLimiter } from "../services/rateLimiter";
 import { checkPictureLink, originOf, quotedLink, type PictureLinkProblem, type PictureLinkRules } from "../services/pictureLinks";
 import { imageUploadSchema, storeQuestionImage } from "../services/questionImages";
 import { getReport, listReports, setReportStatus, type StoredReport } from "../repositories/reportRepository";
-import { setVisibility, testsById } from "../repositories/studentTestRepository";
+import { allowPublicAgain, takeDownTest, testsById } from "../repositories/studentTestRepository";
 import {
   importPassagesFromCsv,
   importQuestionsFromCsv,
@@ -975,7 +983,7 @@ async function forDashboard(reports: StoredReport[]): Promise<QuestionReport[]> 
       imageUrl: report.imageUrl,
       questionId: report.questionId,
       passage: passage && passage !== "missing" ? { title: passage.title, body: passage.body } : null,
-      studentTest: test ? { id: test.id, title: test.title, visibility: test.visibility } : null
+      studentTest: test ?? null
     };
   });
 }
@@ -1005,26 +1013,36 @@ adminRouter.patch("/reports/:id", requireAdmin, async (request, response, next) 
   }
 });
 
-/**
- * Takes a reported student-made test off the published list: it goes back to
- * its maker's friends only, and the maker can fix it and publish it again.
- */
-adminRouter.post("/reports/:id/unpublish", requireAdmin, async (request, response, next) => {
-  if (!supabaseAdmin) {
-    return response.status(503).json({ message: "Tests made by students need the API connected to Supabase." });
-  }
-
-  try {
-    const report = await getReport(request.params.id);
-    if (!report) return response.status(404).json({ code: "gone", message: "That report is no longer there." });
-    if (!report.studentTestId) {
-      return response.status(400).json({ message: "That question is from the bank, not from a test a student made." });
+/** Changes the student-made test a report came from. */
+const changeReportedTest =
+  (change: (testId: string) => Promise<StudentTest | null>): RequestHandler<{ id: string }> =>
+  async (request, response, next) => {
+    if (!supabaseAdmin) {
+      return response.status(503).json({ message: "Tests made by students need the API connected to Supabase." });
     }
 
-    const test = await setVisibility(report.studentTestId, "friends");
-    if (!test) return response.status(404).json({ code: "gone", message: "That test has been deleted by its maker." });
-    response.json({ studentTest: { id: test.id, title: test.title, visibility: test.visibility } });
-  } catch (error) {
-    next(error);
-  }
-});
+    try {
+      const report = await getReport(request.params.id);
+      if (!report) return response.status(404).json({ code: "gone", message: "That report is no longer there." });
+      if (!report.studentTestId) {
+        return response.status(400).json({ message: "That question is from the bank, not from a test a student made." });
+      }
+
+      const test = await change(report.studentTestId);
+      if (!test) return response.status(404).json({ code: "gone", message: "That test has been deleted by its maker." });
+      const { id, title, visibility, takenDownAt } = test;
+      response.json({ studentTest: { id, title, visibility, takenDownAt } });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+/**
+ * Takes a reported student-made test off the published list: it goes back to
+ * its maker's friends only, and its maker is told. They can fix it, and
+ * publish it again once that is allowed.
+ */
+adminRouter.post("/reports/:id/unpublish", requireAdmin, changeReportedTest(takeDownTest));
+
+/** Lets the maker publish a test again that was taken off the list. Publishing it stays their choice. */
+adminRouter.post("/reports/:id/allow-public", requireAdmin, changeReportedTest(allowPublicAgain));

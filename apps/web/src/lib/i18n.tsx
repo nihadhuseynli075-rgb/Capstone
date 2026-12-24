@@ -384,6 +384,15 @@ const en = {
   "auth.birthYear": "Year of birth",
   "auth.birthYearHint": "Accounts are for students born in {year} or earlier. We keep the year only.",
   "auth.errBirthYear": "Enter the year you were born, as four digits.",
+  // Asked about every year alike on the sign-up form, so it does not show the limit.
+  "auth.checkYear": "You were born in {year}. Is that right?",
+  "auth.checkYearYes": "Yes",
+  "auth.checkYearNo": "No, change it",
+  // After signing in, when tests were handed in here without an account.
+  "claim.question":
+    "{n} test was taken here without an account. Is it yours?|{n} tests were taken here without an account. Are they yours?",
+  "claim.yes": "Yes, add it|Yes, add them",
+  "claim.no": "No",
   "age.title": "What year were you born?",
   "age.subtitle": "Exampeak accounts are for students aged {age} and over. We keep the year only, never your birthday.",
   "age.notice":
@@ -451,21 +460,23 @@ const en = {
   "exam.resumeBody":
     "{title}: {answered} of {n} question answered. Starting a new test can replace it.|{title}: {answered} of {n} questions answered. Starting a new test can replace it.",
   "exam.resume": "Resume test",
-  // The same banner for a timed paper left until after its time ran out, which
-  // can no longer be handed in. On the builder, which is where a new test is
-  // started, it says so instead of offering a button to the builder.
+  // On every page but the exam's own: a paper whose time ran out while the
+  // student was elsewhere is sent by itself, and this says what became of it.
   "exam.expiredTitle": "Time ran out on this test",
+  "exam.expiredSent": "{title}: your answers were handed in.",
+  "exam.seeResult": "See the result",
+  // Only from an API that still refuses late tests.
   "exam.expiredBody": "{title}: its time ran out before it was handed in, so it can no longer be marked.",
   "exam.expiredStartBelow": "To start a new test, choose a subject and topics below.",
-  "exam.unsentTitle": "Time is up and this test may not have been sent",
-  "exam.unsentBody": "{title}: try sending it again.",
 
   // Test builder: what each difficulty can draw
   "builder.presetReady": "{available} of {asked} ready",
   "builder.customReady": "Questions in these topics: {available}",
-  "builder.noneEasy": "No easy questions in these topics yet",
-  "builder.noneMedium": "No medium questions in these topics yet",
-  "builder.noneHard": "No hard questions in these topics yet",
+  "builder.noneEasy": "No easy questions yet",
+  "builder.noneMedium": "No medium questions yet",
+  "builder.noneHard": "No hard questions yet",
+  // {none} is one of the three lines above.
+  "builder.levelMoved": "{none}, so the level is now {difficulty}.",
   // Test flow: the builder, the exam, the results and the history.
   // A string with "|" in it is one form per plural category, chosen by tn():
   // English has two (one, other), Russian three (one, few, many), and
@@ -579,12 +590,14 @@ const en = {
   "exam.questionNumber": "Question {n} of {total}.",
   "exam.diagram": "Question diagram",
   "exam.imageRetry": "Load the picture again",
+  "exam.imageRemoved": "The author removed this picture.",
   "exam.options": "Answer options",
   "exam.yourAnswer": "Your answer",
   "exam.writtenPlaceholder": "Write your answer here. An AI will read and mark it when you submit.",
   "exam.shortPlaceholder": "Type your answer",
   "exam.numberIsEnough": "If the answer is a number, the number alone is enough.",
   "exam.timeUpFailed": "Time ran out, but the test could not be sent. {reason}",
+  "exam.timeUpSafe": "Time is up. Your answers are safe and will be sent when the connection is back.",
   // Added after the reason when the browser could not store the test either.
   "exam.noRoom": "Keep this tab open and try again. This browser has no room to keep your answers.",
   "exam.newTest": "Start a new test",
@@ -652,6 +665,9 @@ const en = {
   "results.bestSoFar": "Your best so far: {score} ({difficulty}).",
   // Level with the best: not a new best, which a tie used to be called.
   "results.matchedBest": "You matched your best so far: {score} ({difficulty}).",
+  // On the result, and beside the date in the history.
+  "results.late": "Handed in late",
+  "results.lateNote": "This test came in after its time was up, so it does not count for your best score or your average.",
   "results.byTopic": "How you did by topic",
   "results.everyQuestion": "Every question",
   "results.onlyMistakes": "Show only my mistakes",
@@ -684,6 +700,7 @@ const en = {
   "ai.thinking": "Thinking...",
   "ai.you": "You asked:",
   "ai.note": "Written by AI, which can be wrong. If it does not agree with the answer shown, report the question.",
+  "ai.forgotten": "The AI no longer has what was said before.",
   "ai.full": "That is as many questions as you can ask about this one. Your teacher can help with the rest.",
   "ai.askLabel": "Still not clear? Ask about this question",
   "ai.askPlaceholder": "e.g. Why do we divide by 2?",
@@ -709,10 +726,10 @@ const en = {
   "history.all": "All attempts",
   "history.climb": "Your climb",
   "history.climbNote": "Each point is a test, oldest on the left. The higher the point, the better the score, and the flag marks your best test.",
-  "history.notCounted": "A test with a question that a student wrote is a point here, but it does not count for your best test or on the Friends page.",
+  "history.notCounted": "A test with a question that a student wrote, or with fewer than {n} questions, is a point here, but it does not count for your best test or on the Friends page.",
   "history.allSubjects": "All subjects",
-  // The climb when none of the tests it would draw has a score.
-  "history.noneScored": "No tests with a score to show here yet.",
+  // The climb when it has nothing to draw: every test has no score, or was handed in late.
+  "history.noneScored": "There are no points here yet.",
 
   "common.saving": "Saving...",
   "common.back": "Back",
@@ -760,6 +777,8 @@ const en = {
   "mytests.by": "by {name}",
   "mytests.visibilityFriends": "Friends only",
   "mytests.visibilityPublic": "Everyone",
+  "mytests.takenDown":
+    "An admin took this test off the public list because of a mistake. You can correct it and use it yourself.",
   "mytests.untimed": "No time limit",
   "mytests.sit": "Take the test",
   "mytests.sitAria": "Take the test {title}",
@@ -769,6 +788,8 @@ const en = {
   "mytests.delete": "Delete",
   "mytests.deleteAria": "Delete {title}",
   "mytests.deleteConfirm": "Delete \"{title}\"? Anyone who has already taken it keeps their result.",
+  // Added to the question above when the test has pictures of the student's own.
+  "mytests.deletePictures": "Its pictures disappear for everyone who has taken it.",
   "mytests.deleteYes": "Yes, delete",
   "mytests.deleteNo": "Keep",
   "mytests.seeTests": "See {name}'s tests",
@@ -808,6 +829,7 @@ const en = {
   "maker.moveDown": "Move down",
   "maker.remove": "Remove",
   "maker.removeConfirm": "Remove this question? What you wrote in it will be lost.",
+  "maker.removeConfirmPicture": "Its picture disappears for everyone who has taken the test.",
   "maker.type": "Answer type",
   "maker.typeChoice": "One right option",
   "maker.typeMulti": "Several right options",
@@ -1229,6 +1251,13 @@ const ru: Dictionary = {
   "auth.birthYear": "Год рождения",
   "auth.birthYearHint": "Аккаунты — для учеников, родившихся в {year} году или раньше. Мы храним только год.",
   "auth.errBirthYear": "Введите год рождения четырьмя цифрами.",
+  "auth.checkYear": "Вы родились в {year} году. Верно?",
+  "auth.checkYearYes": "Да",
+  "auth.checkYearNo": "Нет, изменить",
+  "claim.question":
+    "Здесь без аккаунта пройден {n} тест. Это были вы?|Здесь без аккаунта пройдено {n} теста. Они ваши?|Здесь без аккаунта пройдено {n} тестов. Они ваши?",
+  "claim.yes": "Да, добавить",
+  "claim.no": "Нет",
   "age.title": "В каком году вы родились?",
   "age.subtitle": "Аккаунты Exampeak — для учеников от {age} лет. Мы храним только год, а не дату рождения.",
   "age.notice":
@@ -1295,17 +1324,18 @@ const ru: Dictionary = {
     "{title}: отвечено {answered} из {n} вопроса. Если начать новый тест, он может заменить этот.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, он может заменить этот.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, он может заменить этот.",
   "exam.resume": "Продолжить тест",
   "exam.expiredTitle": "Время на этот тест вышло",
+  "exam.expiredSent": "{title}: ваши ответы сданы.",
+  "exam.seeResult": "Посмотреть результат",
   "exam.expiredBody": "{title}: время вышло до того, как тест был сдан, поэтому проверить его уже нельзя.",
   "exam.expiredStartBelow": "Чтобы начать новый тест, выберите предмет и темы ниже.",
-  "exam.unsentTitle": "Время вышло, и этот тест мог не отправиться",
-  "exam.unsentBody": "{title}: попробуйте отправить его ещё раз.",
 
   // Test builder: what each difficulty can draw
   "builder.presetReady": "Готово: {available} из {asked}",
   "builder.customReady": "Вопросов в этих темах: {available}",
-  "builder.noneEasy": "В этих темах пока нет лёгких вопросов",
-  "builder.noneMedium": "В этих темах пока нет вопросов средней сложности",
-  "builder.noneHard": "В этих темах пока нет сложных вопросов",
+  "builder.noneEasy": "Лёгких вопросов пока нет",
+  "builder.noneMedium": "Вопросов средней сложности пока нет",
+  "builder.noneHard": "Сложных вопросов пока нет",
+  "builder.levelMoved": "{none}, поэтому теперь выбран уровень «{difficulty}».",
   // Test flow
   "count.questions": "{n} вопрос|{n} вопроса|{n} вопросов",
   "count.minutes": "{n} минута|{n} минуты|{n} минут",
@@ -1409,6 +1439,7 @@ const ru: Dictionary = {
   "exam.questionNumber": "Вопрос {n} из {total}.",
   "exam.diagram": "Рисунок к вопросу",
   "exam.imageRetry": "Загрузить рисунок ещё раз",
+  "exam.imageRemoved": "Автор убрал этот рисунок.",
   "exam.options": "Варианты ответа",
   "exam.yourAnswer": "Ваш ответ",
   "exam.writtenPlaceholder":
@@ -1416,6 +1447,7 @@ const ru: Dictionary = {
   "exam.shortPlaceholder": "Введите ответ",
   "exam.numberIsEnough": "Если в ответе число, достаточно написать только его.",
   "exam.timeUpFailed": "Время вышло, но тест не удалось отправить. {reason}",
+  "exam.timeUpSafe": "Время вышло. Ваши ответы сохранены и будут отправлены, когда связь восстановится.",
   "exam.noRoom": "Не закрывайте эту вкладку и попробуйте ещё раз. В этом браузере нет места, чтобы сохранить ваши ответы.",
   "exam.newTest": "Начать новый тест",
   "exam.sending": "Отправляем...",
@@ -1471,6 +1503,8 @@ const ru: Dictionary = {
   "results.firstTest": "Это первый тест, который идёт в ваш лучший результат. Теперь постарайтесь его превзойти.",
   "results.bestSoFar": "Ваш лучший результат пока: {score} ({difficulty}).",
   "results.matchedBest": "Вы повторили свой лучший результат: {score} ({difficulty}).",
+  "results.late": "Сдан с опозданием",
+  "results.lateNote": "Этот тест пришёл после того, как время вышло, поэтому он не учитывается в лучшем и среднем результате.",
   "results.byTopic": "Результаты по темам",
   "results.everyQuestion": "Все вопросы",
   "results.onlyMistakes": "Показывать только ошибки",
@@ -1499,6 +1533,7 @@ const ru: Dictionary = {
   "ai.thinking": "Думаю...",
   "ai.you": "Вы спросили:",
   "ai.note": "Это написал ИИ, и он может ошибаться. Если объяснение не совпадает с указанным ответом, сообщите о проблеме.",
+  "ai.forgotten": "У ИИ больше нет того, что было сказано раньше.",
   "ai.full": "По этому вопросу больше спросить нельзя. С остальным поможет учитель.",
   "ai.askLabel": "Осталось непонятно? Спросите об этом вопросе",
   "ai.askPlaceholder": "например: Почему мы делим на 2?",
@@ -1524,9 +1559,9 @@ const ru: Dictionary = {
   "history.all": "Все попытки",
   "history.climb": "Ваш подъём",
   "history.climbNote": "Каждая точка — это тест, самые ранние слева. Чем выше точка, тем лучше результат, а флаг отмечает ваш лучший тест.",
-  "history.notCounted": "Тест с вопросом, который написал ученик, здесь отмечен точкой, но не считается для лучшего теста и на странице друзей.",
+  "history.notCounted": "Тест с вопросом, который написал ученик, или тест, где меньше {n} вопросов, здесь отмечен точкой, но не считается для лучшего теста и на странице друзей.",
   "history.allSubjects": "Все предметы",
-  "history.noneScored": "Здесь пока нет тестов с оценкой.",
+  "history.noneScored": "Здесь пока нет точек.",
 
   "common.saving": "Сохранение...",
   "common.back": "Назад",
@@ -1574,6 +1609,8 @@ const ru: Dictionary = {
   "mytests.by": "автор: {name}",
   "mytests.visibilityFriends": "Только друзья",
   "mytests.visibilityPublic": "Все",
+  "mytests.takenDown":
+    "Администратор убрал этот тест из общего списка из-за ошибки. Вы можете исправить его и пользоваться им сами.",
   "mytests.untimed": "Без ограничения времени",
   "mytests.sit": "Пройти тест",
   "mytests.sitAria": "Пройти тест «{title}»",
@@ -1583,6 +1620,7 @@ const ru: Dictionary = {
   "mytests.delete": "Удалить",
   "mytests.deleteAria": "Удалить «{title}»",
   "mytests.deleteConfirm": "Удалить «{title}»? У тех, кто уже прошёл тест, результаты сохранятся.",
+  "mytests.deletePictures": "Картинки из него пропадут у всех, кто его прошёл.",
   "mytests.deleteYes": "Да, удалить",
   "mytests.deleteNo": "Оставить",
   "mytests.seeTests": "Тесты: {name}",
@@ -1622,6 +1660,7 @@ const ru: Dictionary = {
   "maker.moveDown": "Ниже",
   "maker.remove": "Убрать",
   "maker.removeConfirm": "Убрать этот вопрос? Всё, что вы в нём написали, пропадёт.",
+  "maker.removeConfirmPicture": "Картинка пропадёт у всех, кто прошёл этот тест.",
   "maker.type": "Тип ответа",
   "maker.typeChoice": "Один верный вариант",
   "maker.typeMulti": "Несколько верных вариантов",
@@ -2039,6 +2078,12 @@ const az: Dictionary = {
   "auth.birthYear": "Doğum ili",
   "auth.birthYearHint": "Hesablar {year} ilində və ya daha əvvəl doğulmuş şagirdlər üçündür. Yalnız ili saxlayırıq.",
   "auth.errBirthYear": "Doğum ilinizi dörd rəqəmlə daxil edin.",
+  "auth.checkYear": "Siz {year} ilində doğulmusunuz. Düzgündür?",
+  "auth.checkYearYes": "Bəli",
+  "auth.checkYearNo": "Xeyr, dəyiş",
+  "claim.question": "Burada hesab olmadan {n} test həll edilib. Sizindir?",
+  "claim.yes": "Bəli, əlavə et",
+  "claim.no": "Xeyr",
   "age.title": "Hansı ildə doğulmusunuz?",
   "age.subtitle": "Exampeak hesabları {age} yaş və yuxarı şagirdlər üçündür. Doğum gününüzü deyil, yalnız ili saxlayırıq.",
   "age.notice":
@@ -2104,17 +2149,18 @@ const az: Dictionary = {
   "exam.resumeBody": "{title}: {n} sualdan {answered} cavablandırılıb. Yeni test başlasanız, o, bu testi əvəz edə bilər.",
   "exam.resume": "Testə davam et",
   "exam.expiredTitle": "Bu testin vaxtı bitdi",
+  "exam.expiredSent": "{title}: cavablarınız təhvil verildi.",
+  "exam.seeResult": "Nəticəyə bax",
   "exam.expiredBody": "{title}: vaxt bitənə qədər test təhvil verilmədi, ona görə onu artıq yoxlamaq olmaz.",
   "exam.expiredStartBelow": "Yeni test başlamaq üçün aşağıda fənni və mövzuları seçin.",
-  "exam.unsentTitle": "Vaxt bitdi və bu test göndərilməmiş ola bilər",
-  "exam.unsentBody": "{title}: onu yenidən göndərməyə çalışın.",
 
   // Test builder: what each difficulty can draw
   "builder.presetReady": "Hazırdır: {asked} sualdan {available}",
   "builder.customReady": "Bu mövzulardakı suallar: {available}",
-  "builder.noneEasy": "Bu mövzularda hələ asan sual yoxdur",
-  "builder.noneMedium": "Bu mövzularda hələ orta çətinlikdə sual yoxdur",
-  "builder.noneHard": "Bu mövzularda hələ çətin sual yoxdur",
+  "builder.noneEasy": "Hələ asan sual yoxdur",
+  "builder.noneMedium": "Hələ orta çətinlikdə sual yoxdur",
+  "builder.noneHard": "Hələ çətin sual yoxdur",
+  "builder.levelMoved": "{none}, ona görə indi seçilən səviyyə: {difficulty}.",
   // Test flow
   "count.questions": "{n} sual",
   "count.minutes": "{n} dəqiqə",
@@ -2218,6 +2264,7 @@ const az: Dictionary = {
   "exam.questionNumber": "Sual {n} / {total}.",
   "exam.diagram": "Sualın şəkli",
   "exam.imageRetry": "Şəkli yenidən yüklə",
+  "exam.imageRemoved": "Müəllif bu şəkli silib.",
   "exam.options": "Cavab variantları",
   "exam.yourAnswer": "Cavabınız",
   "exam.writtenPlaceholder":
@@ -2225,6 +2272,7 @@ const az: Dictionary = {
   "exam.shortPlaceholder": "Cavabınızı yazın",
   "exam.numberIsEnough": "Cavab ədəddirsə, təkcə ədədi yazmaq kifayətdir.",
   "exam.timeUpFailed": "Vaxt bitdi, amma testi göndərmək mümkün olmadı. {reason}",
+  "exam.timeUpSafe": "Vaxt bitdi. Cavablarınız saxlanılıb və bağlantı bərpa olunanda göndəriləcək.",
   "exam.noRoom": "Bu vərəqi bağlamayın və yenidən cəhd edin. Bu brauzerdə cavablarınızı saxlamağa yer yoxdur.",
   "exam.newTest": "Yeni testə başla",
   "exam.sending": "Göndərilir...",
@@ -2277,6 +2325,8 @@ const az: Dictionary = {
   "results.firstTest": "Bu, ən yaxşı nəticəniz üçün sayılan ilk testdir. İndi onu keçməyə çalışın.",
   "results.bestSoFar": "İndiyə qədər ən yaxşı nəticəniz: {score} ({difficulty}).",
   "results.matchedBest": "Ən yaxşı nəticənizi təkrarladınız: {score} ({difficulty}).",
+  "results.late": "Gec təhvil verilib",
+  "results.lateNote": "Bu test vaxt bitəndən sonra gəldi, ona görə ən yaxşı və orta nəticədə nəzərə alınmır.",
   "results.byTopic": "Mövzular üzrə nəticələr",
   "results.everyQuestion": "Bütün suallar",
   "results.onlyMistakes": "Yalnız səhvlərimi göstər",
@@ -2305,6 +2355,7 @@ const az: Dictionary = {
   "ai.thinking": "Düşünür...",
   "ai.you": "Sualınız:",
   "ai.note": "Bunu süni intellekt yazıb və o, səhv edə bilər. İzah göstərilən cavabla uyğun gəlmirsə, problemi bildirin.",
+  "ai.forgotten": "Əvvəl yazılanlar artıq süni intellektdə yoxdur.",
   "ai.full": "Bu sual haqqında daha çox soruşmaq olmur. Qalanında müəlliminiz kömək edə bilər.",
   "ai.askLabel": "Hələ aydın deyil? Bu sual haqqında soruşun",
   "ai.askPlaceholder": "məsələn: Niyə 2-yə bölürük?",
@@ -2330,9 +2381,9 @@ const az: Dictionary = {
   "history.all": "Bütün cəhdlər",
   "history.climb": "Sizin yüksəlişiniz",
   "history.climbNote": "Hər nöqtə bir testdir, ən köhnələri soldadır. Nöqtə nə qədər yüksəkdirsə, nəticə o qədər yaxşıdır, bayraq isə ən yaxşı testinizi göstərir.",
-  "history.notCounted": "Şagirdin yazdığı sualı olan test burada nöqtə kimi göstərilir, amma ən yaxşı test üçün və Dostlar səhifəsində sayılmır.",
+  "history.notCounted": "Şagirdin yazdığı sualı olan və ya {n} sualdan az olan test burada nöqtə kimi göstərilir, amma ən yaxşı test üçün və Dostlar səhifəsində sayılmır.",
   "history.allSubjects": "Bütün fənlər",
-  "history.noneScored": "Burada hələ balı olan test yoxdur.",
+  "history.noneScored": "Burada hələ nöqtə yoxdur.",
 
   "common.saving": "Yadda saxlanılır...",
   "common.back": "Geri",
@@ -2380,6 +2431,8 @@ const az: Dictionary = {
   "mytests.by": "müəllif: {name}",
   "mytests.visibilityFriends": "Yalnız dostlar",
   "mytests.visibilityPublic": "Hamı",
+  "mytests.takenDown":
+    "Admin bu testi səhvə görə ümumi siyahıdan çıxarıb. Onu düzəldib özünüz istifadə edə bilərsiniz.",
   "mytests.untimed": "Vaxt məhdudiyyəti yoxdur",
   "mytests.sit": "Testi keç",
   "mytests.sitAria": "«{title}» testini keç",
@@ -2389,6 +2442,7 @@ const az: Dictionary = {
   "mytests.delete": "Sil",
   "mytests.deleteAria": "«{title}» testini sil",
   "mytests.deleteConfirm": "«{title}» silinsin? Testi artıq keçənlərin nəticələri qalacaq.",
+  "mytests.deletePictures": "Testdəki şəkillər onu keçən hər kəsdə yoxa çıxacaq.",
   "mytests.deleteYes": "Bəli, sil",
   "mytests.deleteNo": "Saxla",
   "mytests.seeTests": "{name}: testlər",
@@ -2428,6 +2482,7 @@ const az: Dictionary = {
   "maker.moveDown": "Aşağı",
   "maker.remove": "Sil",
   "maker.removeConfirm": "Bu sual silinsin? Onda yazdıqlarınız itəcək.",
+  "maker.removeConfirmPicture": "Onun şəkli testi keçən hər kəsdə yoxa çıxacaq.",
   "maker.type": "Cavab növü",
   "maker.typeChoice": "Bir düzgün variant",
   "maker.typeMulti": "Bir neçə düzgün variant",

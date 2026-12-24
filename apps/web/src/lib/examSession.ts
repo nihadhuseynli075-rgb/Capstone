@@ -1,5 +1,5 @@
-import type { AttemptComparison, MockTest, TestResult } from "@grade9/shared";
-import { handInLimits, questionTypes, recordOwner, storedRecordFate } from "@grade9/shared";
+import type { AttemptComparison, ExplainTurn, MockTest, SubmittedAnswer, TestResult } from "@grade9/shared";
+import { questionTypes, recordOwner, storedRecordFate, writtenAnswerMaxLength } from "@grade9/shared";
 import { safeLocalStorage, safeSessionStorage } from "./safeStorage";
 import { peekIdentity } from "./studentKey";
 
@@ -7,6 +7,7 @@ const ACTIVE_TEST_KEY = "examPeak.activeTest";
 const PROGRESS_KEY = "examPeak.activeTestProgress";
 const LAST_RESULT_KEY = "examPeak.lastResult";
 const RESULTS_DUE_KEY = "examPeak.resultsDue";
+const EXPLAINED_KEY = "examPeak.explained";
 
 /*
  * The same paper and progress once more, one entry for each test, in the store
@@ -23,8 +24,8 @@ const LEFT_KEY = "examPeak.paperLeft";
 
 const HOUR_MS = 60 * 60_000;
 
-/** How long a timed paper is kept once its time has run out: long enough to be told so. */
-const KEPT_AFTER_TIME_UP_MS = 24 * HOUR_MS;
+/** How long a timed paper that could not be sent is kept once its time has run out (see lateHandIn). */
+const KEPT_AFTER_TIME_UP_MS = 14 * 24 * HOUR_MS;
 /** How long an untimed or paused paper is kept after its last answer. */
 const KEPT_UNUSED_MS = 14 * 24 * HOUR_MS;
 /** Longer than this (diagrams inside it, without Supabase), a paper stays in its tab only: the store is small and holds the sign-in too. */
@@ -46,11 +47,7 @@ export interface ActiveTest {
   answers: Record<string, string>;
   /** The question on screen. */
   currentIndex: number;
-  /**
-   * When this tab first sent the paper in, by its own clock. Absent until
-   * then. A timed paper taken in on time is taken again for a while after its
-   * time runs out (handInLimits), and the resume banner reads this to know so.
-   */
+  /** When this tab first sent the paper in, by its own clock. Absent until then. */
   handedInAt?: number;
   /** When this tab's clock was paused, while it is. Timed custom tests only (see canPause). */
   pausedAt?: number;
@@ -75,26 +72,32 @@ export function secondsLeftOn(paper: ActiveTest, now: number): number | null {
 }
 
 /**
- * When the API stops taking a paper, or null for an untimed one, which it
- * always takes, and a paused one, whose clock is standing still. A timed paper is taken until a minute past its limit. One this
- * tab handed in on time is taken for longer: as the retry of a hand-in whose
- * save failed, for a while after it was first sent (both in handInLimits).
+ * Whether a paper's time is over, so that it can only be handed in: by the
+ * exam page, or from any other page by itself (see lateHandIn). Never an
+ * untimed one, or a paused one, whose clock is standing still.
  */
-export function closesAt(paper: ActiveTest): number | null {
-  const deadline = deadlineOf(paper);
-  if (deadline === null || paper.pausedAt !== undefined) return null;
-
-  const graceEnds = deadline + handInLimits.graceSeconds * 1000;
-  const handedIn = paper.handedInAt;
-  return handedIn !== undefined && handedIn <= graceEnds
-    ? Math.max(graceEnds, handedIn + handInLimits.onTimeRetryMinutes * 60_000)
-    : graceEnds;
+export function isTimeUp(paper: ActiveTest, now: number): boolean {
+  const left = paper.pausedAt === undefined ? secondsLeftOn(paper, now) : null;
+  return left !== null && left <= 0;
 }
 
-/** Whether a paper can still be sat or handed in, so that losing it loses something. */
-export function isStillOpen(paper: ActiveTest, now: number): boolean {
-  const closing = closesAt(paper);
-  return closing === null || now < closing;
+/** A paper's answers as they are handed in. */
+export function answersToSend(paper: Pick<ActiveTest, "test" | "answers">): SubmittedAnswer[] {
+  return paper.test.questions.map((question, index) => ({
+    questionId: question.id,
+    // The paper's own numbering, which survives the question being deleted
+    // from the bank while this test is open.
+    position: index,
+    // Cut to what the API accepts. The boxes keep to it, but an answer
+    // can also come back from saved progress, and one too long gets the
+    // whole paper refused on every retry.
+    answer: (paper.answers[question.id] ?? "").slice(0, writtenAnswerMaxLength)
+  }));
+}
+
+/** The seconds a paper has been open by this browser's clock, without its pauses. */
+export function secondsTaken(paper: ActiveTest): number {
+  return Math.max(0, Math.round((Date.now() - paper.startedAt - (paper.pausedMs ?? 0)) / 1000));
 }
 
 /**
@@ -117,9 +120,18 @@ export function saveActiveTest(active: ActiveTest): void {
   const { answers, currentIndex, ...paper } = active;
 
   // The new paper replaces the one this tab had, wherever that is stored,
-  // unless another tab has that one open.
-  const replaced = storedTestId(readRecord(safeSessionStorage.getItem(ACTIVE_TEST_KEY)));
-  if (replaced !== null && replaced !== paper.test.id && !isOpenElsewhere(replaced, Date.now())) forgetKept(replaced);
+  // unless another tab has that one open, or its time is over and it still
+  // has to be handed in.
+  const before = loadOwnPaper();
+  const replaced = before?.test.id;
+  if (
+    replaced !== undefined &&
+    replaced !== paper.test.id &&
+    !isTimeUp(before as ActiveTest, Date.now()) &&
+    !isOpenElsewhere(replaced, Date.now())
+  ) {
+    forgetKept(replaced);
+  }
 
   writePaper({ ...paper, owner: recordOwner(peekIdentity()) });
   saveProgress(paper.test.id, answers, currentIndex);
@@ -135,7 +147,7 @@ export function saveActiveTest(active: ActiveTest): void {
  * even that when another test is under way or somebody else is signed in.
  */
 export function saveStartedTest(active: ActiveTest, started: { here: boolean; userId: string | null }): boolean {
-  if (!started.here && (peekIdentity().userId !== started.userId || loadActiveTest() !== null)) return false;
+  if (!started.here && (peekIdentity().userId !== started.userId || paperToResume() !== null)) return false;
   saveActiveTest(active);
   return started.here;
 }
@@ -186,13 +198,8 @@ export function savePause(testId: string, pause: { pausedAt: number | undefined;
 }
 
 /**
- * Notes on the saved paper when it was first sent in.
- *
- * The API takes a timed paper handed in on time again for a while after its
- * time has run out, as the retry of a hand-in whose save failed. Without this
- * note the resume banner took such a paper for one simply left too long, said
- * its time had run out and threw its answers away. Only the first send counts,
- * as the API's window runs from that one.
+ * Notes on the saved paper when it was first sent in, so that a page opened
+ * later asks what became of it before it offers the paper again (findHandIn).
  */
 export function markHandedIn(testId: string, at: number): void {
   changePaper(testId, (stored) => (stored.handedInAt === undefined ? { ...stored, handedInAt: at } : stored));
@@ -243,6 +250,12 @@ function giveUpKept(testId: string): void {
   if (stored !== null && storedTestId(stored) === testId) {
     safeSessionStorage.setItem(ACTIVE_TEST_KEY, JSON.stringify({ ...stored, kept: false }));
   }
+}
+
+/** Whether this tab's paper has its second copy, which is still there once the tab is closed. */
+export function outlastsTab(testId: string): boolean {
+  const stored = readRecord(safeSessionStorage.getItem(ACTIVE_TEST_KEY));
+  return storedTestId(stored) === testId && stored?.kept === true;
 }
 
 /**
@@ -547,7 +560,7 @@ interface KeptPaper {
   savedAt: number;
 }
 
-/** The paper a closed tab left: the latest that can still be handed in, or else the latest. */
+/** The paper a closed tab left: the latest that can still be answered, or else the latest. */
 function findKeptPaper(): KeptPaper | null {
   const now = Date.now();
   let best: KeptPaper | null = null;
@@ -573,45 +586,61 @@ function findKeptPaper(): KeptPaper | null {
     // Its answers were lost: handing it in would only mark an empty test.
     if (progress === null && !isRecord(paper.answers)) continue;
 
-    const open = isStillOpen(active, now);
+    const open = !isTimeUp(active, now);
     if (best === null || (open !== best.open ? open : savedAt > best.savedAt)) best = { paper, progress, active, open, savedAt };
   }
 
   return best;
 }
 
-/**
- * What the resume box shows now, given what it showed. Always read again: a
- * pause, a resume or a hand-in in another tab moves the time the paper closes.
- * The note that the time ran out stays, although its paper is gone.
- */
-export function paperToOffer(shown: ActiveTest | null): ActiveTest | null {
-  const next = loadActiveTest();
-  return next === null && shown !== null && !isStillOpen(shown, Date.now()) ? shown : next;
+/** The paper that can be gone on with. Not one whose time is over: that is only to be handed in (papersToHandIn). */
+export function paperToResume(): ActiveTest | null {
+  const paper = loadActiveTest();
+  return paper === null || isTimeUp(paper, Date.now()) ? null : paper;
 }
 
 /**
- * The same once the paper shown has run out of time. It is forgotten then, so
- * that it is not met again on the next visit, unless it is open in another tab
- * or that tab has paused it or handed it in meanwhile.
+ * This student's papers whose time is over and that are not handed in yet:
+ * this tab's own, and the ones that closed tabs left. Not one that is open on
+ * another tab's exam page, which sends it itself. `at` can be a time to come.
  */
-export function dropPastPaper(shown: ActiveTest): ActiveTest | null {
-  const next = paperToOffer(shown);
-  if (next?.test.id !== shown.test.id || isStillOpen(next, Date.now())) return next;
-  if (!isOpenElsewhere(shown.test.id, Date.now())) clearActiveTest(shown.test.id);
-  return shown;
+export function papersToHandIn(at: number = Date.now()): ActiveTest[] {
+  const now = Date.now();
+  const found = new Map<string, ActiveTest>();
+  const add = (paper: ActiveTest | null) => {
+    if (paper !== null && !found.has(paper.test.id) && isTimeUp(paper, at) && !isOpenElsewhere(paper.test.id, now)) {
+      found.set(paper.test.id, paper);
+    }
+  };
+
+  add(loadOwnPaper());
+  // Which forgets the ones that have been kept long enough.
+  findKeptPaper();
+  for (const testId of keptTestIds()) {
+    const paper = readRecord(safeLocalStorage.getItem(KEPT_PREFIX + testId));
+    const progress = readRecord(safeLocalStorage.getItem(KEPT_PROGRESS_PREFIX + testId));
+    // One whose answers were lost would only be marked as an empty test.
+    if (isThisTabs(paper) && (progress !== null || isRecord(paper?.answers))) add(readActiveTest(paper, progress));
+  }
+  return [...found.values()];
 }
 
 /** Whether this student has a test that can still be handed in, one open in another tab included: signing out deletes that too. */
 export function hasOpenPaper(): boolean {
-  const now = Date.now();
-  const own = loadOwnPaper();
-  if (own !== null && isStillOpen(own, now)) return true;
-  return keptTestIds().some((testId) => {
-    const paper = readRecord(safeLocalStorage.getItem(KEPT_PREFIX + testId));
-    const active = isThisTabs(paper) ? readActiveTest(paper, null) : null;
-    return active !== null && isStillOpen(active, now);
-  });
+  return (
+    loadOwnPaper() !== null ||
+    keptTestIds().some((testId) => {
+      const paper = readRecord(safeLocalStorage.getItem(KEPT_PREFIX + testId));
+      return isThisTabs(paper) && readActiveTest(paper, null) !== null;
+    })
+  );
+}
+
+/** The tests under way in this browser that are this student's, one open in another tab included: they go on as theirs when they sign in. */
+export function openPaperIds(): string[] {
+  const own = readRecord(safeSessionStorage.getItem(ACTIVE_TEST_KEY));
+  const papers = [own, ...keptTestIds().map((testId) => readRecord(safeLocalStorage.getItem(KEPT_PREFIX + testId)))];
+  return [...new Set(papers.filter(isThisTabs).flatMap((paper) => storedTestId(paper) ?? []))];
 }
 
 /** Whether any paper is saved in this browser, whoever it is stamped for: for asking before a sign-out while the account is not known. */
@@ -827,12 +856,70 @@ export function loadLastResult(): StoredResult | null {
   return rest;
 }
 
+/** A reply of the AI as the results page shows it. `forgotten`: it was written without all that was said before it. */
+export interface ShownTurn extends ExplainTurn {
+  forgotten?: boolean;
+}
+
+/** As long as the API keeps its own copy, which the privacy page names. */
+const EXPLAINED_KEPT_MS = 24 * HOUR_MS;
+/** Questions whose exchange is kept, the latest ones, so that they never take the room a test needs. */
+const EXPLAINED_AT_MOST = 20;
+
+function isShownTurn(value: unknown): value is ShownTurn {
+  return isRecord(value) && typeof value.question === "string" && typeof value.reply === "string";
+}
+
+/** What this tab holds of this student's exchanges with the AI, by attempt and question, oldest first. */
+function explained(): Array<[string, { at: number; turns: ShownTurn[] }]> {
+  const stored = readRecord(safeSessionStorage.getItem(EXPLAINED_KEY));
+  if (!isThisTabs(stored) || !isRecord(stored?.exchanges)) return [];
+  return Object.entries(stored.exchanges).flatMap(([key, value]) =>
+    isRecord(value) &&
+    isFiniteNumber(value.at) &&
+    Date.now() - value.at < EXPLAINED_KEPT_MS &&
+    Array.isArray(value.turns) &&
+    value.turns.every(isShownTurn)
+      ? [[key, { at: value.at, turns: value.turns }]]
+      : []
+  );
+}
+
+/** What was said about a question of a result, to show it again after a reload or on coming back. Empty when it is not kept. */
+export function loadExplained(attemptId: string, position: number): ShownTurn[] {
+  const key = `${attemptId}:${position}`;
+  return explained().find(([kept]) => kept === key)?.[1].turns ?? [];
+}
+
+/** Who is asking the AI right now, for saveExplained: a reply can come after they have signed out. */
+export function askingNow(): string | null {
+  return recordOwner(peekIdentity());
+}
+
+/**
+ * Keeps one more reply about a question, in this tab only, while whoever asked
+ * is still here. A browser with no room for it keeps none of the exchange.
+ */
+export function saveExplained(askedBy: string | null, attemptId: string, position: number, turn: ShownTurn): void {
+  if (askedBy === null || askedBy !== askingNow()) return;
+  const key = `${attemptId}:${position}`;
+  const others = explained().filter(([kept]) => kept !== key);
+  const turns = [...loadExplained(attemptId, position), turn];
+  const exchanges = Object.fromEntries([...others.slice(1 - EXPLAINED_AT_MOST), [key, { at: Date.now(), turns }]]);
+  if (!safeSessionStorage.setItem(EXPLAINED_KEY, JSON.stringify({ owner: askedBy, exchanges }))) forgetExplained();
+}
+
+export function forgetExplained(): void {
+  safeSessionStorage.removeItem(EXPLAINED_KEY);
+}
+
 /** Forgets every paper, its progress and the last result: all that the browser keeps about tests. */
 export function clearSessionRecords(): void {
   clearActiveTest();
   for (const testId of keptTestIds()) forgetKept(testId);
   safeSessionStorage.removeItem(LAST_RESULT_KEY);
   safeSessionStorage.removeItem(RESULTS_DUE_KEY);
+  forgetExplained();
 }
 
 /**
@@ -848,7 +935,7 @@ export function clearSessionRecords(): void {
 export function settleSessionRecords(): void {
   const who = peekIdentity();
 
-  for (const key of [ACTIVE_TEST_KEY, LAST_RESULT_KEY, RESULTS_DUE_KEY]) {
+  for (const key of [ACTIVE_TEST_KEY, LAST_RESULT_KEY, RESULTS_DUE_KEY, EXPLAINED_KEY]) {
     const raw = safeSessionStorage.getItem(key);
     if (raw === null) continue;
 
