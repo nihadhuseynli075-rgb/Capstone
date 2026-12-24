@@ -27,6 +27,8 @@
  * a darker mix of the same green; the border keeps the green itself.
  */
 .friends-panel .success-banner {
+  /* It can hold a username, which is one word. */
+  overflow-wrap: anywhere;
   border-color: var(--success);
   color: color-mix(in srgb, var(--success) 65%, var(--text));
 }

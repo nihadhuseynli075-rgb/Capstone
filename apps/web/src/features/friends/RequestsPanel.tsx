@@ -6,9 +6,10 @@ import { PersonLabel } from "./PersonLabel";
 /**
  * Requests waiting on somebody: the ones to answer, and the ones sent.
  *
- * Nothing is shown of the other student beyond their name, username and photo.
- * A request is not a friendship, so their progress stays private until it is
- * accepted.
+ * A request is not a friendship. Somebody this student has asked is shown by
+ * username only until they accept, and the API sends no more than that.
+ * Somebody who asks shows their name, username and photo, to be recognised by.
+ * Nobody's progress is shown before there is a friendship.
  */
 export function RequestsPanel({
   incoming,

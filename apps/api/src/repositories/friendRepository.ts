@@ -124,8 +124,9 @@ export function toPerson(row: Record<string, unknown>): FriendPerson {
 }
 
 /**
- * A person as a student who is not their friend may see them: by username
- * alone, without the name and the photo.
+ * A person as a student who is not their friend may see them, one whose
+ * request they have not accepted included: by username alone, without the name
+ * and the photo.
  *
  * The username stands in the place of the name, so a page that expects a name
  * there, one opened before this was so included, has something to print and to
@@ -340,7 +341,9 @@ export async function getOverview(me: string): Promise<FriendsOverview> {
     .sort((a, b) => a.fullName.localeCompare(b.fullName));
 
   const asRequest = (row: FriendshipRow): FriendRequest => ({
-    ...person(row),
+    // Whoever asks shows who they are, so the other one can decide. Whoever was
+    // asked has not agreed to anything yet, and is a username until they accept.
+    ...(row.userId === me ? asStranger(person(row)) : person(row)),
     requestId: row.id,
     sentAt: row.createdAt
   });
@@ -471,7 +474,9 @@ async function dropSurplusFriendships(me: string, them: string): Promise<void> {
  * unknown-account answer is a plain "no account": for an app of this size,
  * being told whether an address or a username is registered is a fair price
  * for not leaving a student typing into the void. It is signed-in students
- * only, and only ever returns a name, a username and a photo.
+ * only, and a request that waits returns the username and nothing else. The
+ * name and the photo come once the other student has said yes: when they
+ * accept, or here when they had already asked.
  *
  * That price is only fair for a student asking about a classmate, not for a
  * script asking about every address on a list. The route limits how many
@@ -509,7 +514,7 @@ export async function sendRequest(me: string, myEmail: string, lookup: FriendLoo
     throw friendsError("send the request", error);
   }
 
-  return { sent: { outcome: "requested", person: them } };
+  return { sent: { outcome: "requested", person: asStranger(them) } };
 }
 
 // ---------------------------------------------------------------------------

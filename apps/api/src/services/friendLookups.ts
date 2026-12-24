@@ -6,13 +6,12 @@ import { createRateLimiter, type RateLimiter } from "./rateLimiter";
  * and which accounts it can find.
  *
  * A request names an email address or a username and is answered with
- * whether an account is behind it, and if so its name, username and photo
- * (see sendRequest). For one student finding a classmate, that plain answer
- * is the point of the box. Asked by a script, the same answer sorts any list
- * of addresses into "has an account" and "has not", names and photos
- * included. The limits are what stop that, and leaving out accounts that
- * have not confirmed their email stops a sign-up made with somebody else's
- * address from being found under it.
+ * whether an account is behind it, and if so its username (see sendRequest).
+ * For one student finding a classmate, that plain answer is the point of the
+ * box. Asked by a script, the same answer sorts any list of addresses into
+ * "has an account" and "has not", usernames included. The limits are what
+ * stop that, and leaving out accounts that have not confirmed their email
+ * stops a sign-up made with somebody else's address from being found under it.
  */
 
 const HOUR = 60 * 60 * 1000;

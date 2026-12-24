@@ -53,10 +53,11 @@ Finishing a test is what gives Friends numbers to show.
 Signed in as A, in **Email or username** type B's email address, in capitals if
 you like, and press **Send request**.
 
-- [ ] A green message: "Request sent to Test B. You will be friends once they
+- [ ] A green message: "Request sent to @test_b. You will be friends once they
       accept."
-- [ ] A new **Waiting for an answer** box appears with B's name, `@username` and
-      a **Cancel request** button.
+- [ ] A new **Waiting for an answer** box appears with B's `@username` and a
+      **Cancel request** button. B's name and photo are not there: A sees them
+      only once B accepts.
 - [ ] B's email address is not written anywhere on the page.
 
 Signed in as B, go to Friends (switch to the tab, or refresh).
@@ -125,8 +126,8 @@ Every account has a username. It is printed as `@something` under the name on
 this page, and it can be changed on the **Profile** page. Find B's. Then,
 signed in as A:
 
-- [ ] Type B's username in capitals with the `@` in front (if it is `test.b`,
-      type `@TEST.B`) → the same green "Request sent" message. The `@` and the
+- [ ] Type B's username in capitals with the `@` in front (if it is `test_b`,
+      type `@TEST_B`) → the same green "Request sent" message. The `@` and the
       capitals make no difference. Typing it with no `@` works too.
 
 Signed in as B:
@@ -194,7 +195,9 @@ Sign out and open `#/friends`.
 A friend sees your name, `@username`, photo, and these four figures from your
 finished tests: how many, best, average, and the date of the latest. Nobody ever
 sees an email address, and nobody sees questions or answers. A request that has
-not been accepted shows none of the figures.
+not been accepted shows none of the figures. Until then the student who asked
+sees only the other one's `@username`, while the student who is asked sees the
+name, `@username` and photo of whoever is asking.
 
 "Best score" is the same test History highlights as your best. "Average" is the
 mean percentage across the tests that count. "Last test" is the day the latest

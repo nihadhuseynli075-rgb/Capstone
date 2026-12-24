@@ -214,6 +214,27 @@ async function main() {
     }
     check("the stand-in bank takes new questions", bankIds.every((id) => typeof id === "string"));
 
+    // And a topic of five, the fewest questions a test needs before it counts
+    // towards a student's figures (countsForProgress in packages/shared). The
+    // checks of a best, an average or a friend's numbers draw from this one.
+    const countedTopic = `${topicId}-counted`;
+    for (let index = 1; index <= 5; index += 1) {
+      await call("/api/admin/questions", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          subjectId: "math",
+          topicId: countedTopic,
+          difficulty: "easy",
+          type: "multiple-choice",
+          prompt: `What is ${index} + 10?`,
+          options: [String(index + 9), String(index + 10), String(index + 11)],
+          correctAnswer: String(index + 10),
+          explanation: ""
+        }
+      });
+    }
+
     section("Unfinished questions stay out of tests");
     // Papers are loaded from the SQL editor in stages: the questions first, the
     // options and pictures later. Its own topic, so the papers below are not
@@ -703,10 +724,11 @@ async function main() {
         firstUnmarked.body.comparison?.previousBest === null,
       JSON.stringify(firstUnmarked.body.comparison)
     );
-    const firstScored = await submitWritten(await writtenPaper(firstKey), "Запомнить крепко. SCORE:1", firstKey);
+    const firstCounted = (await generate(firstKey, undefined, { topicIds: [countedTopic] })).body.test;
+    const firstScored = await submit(firstCounted, firstKey, rightAnswers(firstCounted));
     check(
       "and the next paper, with a score, is still the first test rather than a best over 0/0",
-      firstScored.body.totalMarks === 3 &&
+      firstScored.body.totalMarks === 5 &&
         firstScored.body.comparison?.isPersonalBest === true &&
         firstScored.body.comparison?.previousBest === null,
       JSON.stringify(firstScored.body.comparison)
@@ -1043,9 +1065,9 @@ async function main() {
     // question of every past paper there made each submission slower the more
     // tests the student had sat.
     const readerKey = randomUUID();
-    const earlier = (await generate(readerKey)).body.test;
+    const earlier = (await generate(readerKey, undefined, { topicIds: [countedTopic] })).body.test;
     await submit(earlier, readerKey, rightAnswers(earlier));
-    const later = (await generate(readerKey)).body.test;
+    const later = (await generate(readerKey, undefined, { topicIds: [countedTopic] })).body.test;
     const logBefore = (await control("requests")).body.requests.length;
     const laterResult = await submit(later, readerKey, wrongAnswers(later));
     const submitReads = (await control("requests")).body.requests
@@ -1262,7 +1284,11 @@ async function main() {
       body: { created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() }
     });
     const late = await submit(lateTest, lateKey, rightAnswers(lateTest));
-    check("a paper past its time is refused", late.status === 409 && late.body.code === "time-expired", `${late.status} ${JSON.stringify(late.body)}`);
+    check(
+      "a paper past its time is marked, told apart as late, and shows its limit as the time taken",
+      late.status === 200 && late.body.late === true && late.body.timeTakenSeconds === 5 * 60 && late.body.percentage === 100,
+      `${late.status} ${JSON.stringify(late.body)}`
+    );
 
     // A pause is taken off the clock, and only a real one.
     const pauseCall = (paper, key, action) =>
@@ -2726,7 +2752,7 @@ async function main() {
       // marked, which has no score and so is in none of her figures; one for
       // Gabe, all wrong. Different enough that mixing the two up would show.
       for (let paper = 0; paper < 2; paper += 1) {
-        const test = (await generate(fiona.id, fiona.token)).body.test;
+        const test = (await generate(fiona.id, fiona.token, { topicIds: [countedTopic] })).body.test;
         await submit(test, fiona.id, rightAnswers(test), fiona.token);
       }
       const fionaUnmarked = (await generate(fiona.id, fiona.token, { subjectId: "russian", topicIds: [writtenTopic] })).body.test;
@@ -2741,7 +2767,7 @@ async function main() {
         fionaUnmarkedResult.status === 200 && fionaUnmarkedResult.body.totalMarks === 0,
         JSON.stringify(fionaUnmarkedResult.body).slice(0, 200)
       );
-      const gabeTest = (await generate(gabe.id, gabe.token)).body.test;
+      const gabeTest = (await generate(gabe.id, gabe.token, { topicIds: [countedTopic] })).body.test;
       await submit(gabeTest, gabe.id, wrongAnswers(gabeTest), gabe.token);
 
       section("Asking by email");
@@ -2751,11 +2777,17 @@ async function main() {
         firstAsk.status === 201 &&
           firstAsk.body.outcome === "requested" &&
           firstAsk.body.person?.id === gabe.id &&
-          firstAsk.body.person?.fullName === "Gabe" &&
-          firstAsk.body.person?.username === gabe.username,
+          // Until Gabe accepts, the username is all Fiona is told.
+          firstAsk.body.person?.fullName === `@${gabe.username}` &&
+          firstAsk.body.person?.username === gabe.username &&
+          firstAsk.body.person?.avatarUrl === null,
         `${firstAsk.status} ${JSON.stringify(firstAsk.body)}`
       );
-      check("and what comes back is a name, a username and a photo, not an address", !leaksAnEmail(firstAsk.body));
+      check(
+        "and what comes back is the username, not the name or an address",
+        !leaksAnEmail(firstAsk.body) && !JSON.stringify(firstAsk.body).includes("Gabe"),
+        JSON.stringify(firstAsk.body)
+      );
 
       const gabeSees = await friendsOf(gabe.token);
       check(

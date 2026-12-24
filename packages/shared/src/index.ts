@@ -962,8 +962,8 @@ export function countsForProgress(attempt: {
 }
 
 /**
- * What one student can see of another: a name, a username and a photo, and
- * nothing else.
+ * What one student can see of another: a name, a username and a photo at most,
+ * and nothing else. Before they are friends it is mostly the username alone.
  *
  * Deliberately no email. Adding a friend can start from an email address, but
  * nothing here ever hands one back out, so the friends list cannot be used to
@@ -1005,7 +1005,11 @@ export interface Friend extends FriendPerson {
   progress: FriendProgress;
 }
 
-/** A pending request, from either side: the person is the one at the other end. */
+/**
+ * A pending request, from either side: the person is the one at the other end.
+ * Somebody I have asked is a username only, in the name's place too, until they
+ * accept. Somebody who asks me comes with their name and photo.
+ */
 export interface FriendRequest extends FriendPerson {
   requestId: string;
   sentAt: string;
@@ -1027,6 +1031,7 @@ export interface FriendsOverview {
  *
  * "accepted" is when the other student had already asked: their request is
  * accepted instead of a second one being made, so the two end up friends.
+ * With "requested" the person is a username only, as in FriendRequest.
  */
 export interface SentFriendRequest {
   outcome: "requested" | "accepted";

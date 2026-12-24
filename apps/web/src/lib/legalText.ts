@@ -106,7 +106,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           paragraphs: [
             "You can see everything about your own account, on your profile and in your test history.",
             "Friends you accept can see your name, username and photo, and your test figures: how many tests you have taken, your best score, your average and when you last took a test. They cannot see your answers or your email address.",
-            "When you send someone a friend request, or someone sends you one, they see your name, username and photo.",
+            "When you send someone a friend request, they see your name, username and photo. When someone sends you one, they see only your username until you accept.",
             "The people who run Exampeak can see the stored data, to keep the site working."
           ]
         },
@@ -210,7 +210,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           paragraphs: [
             "Всё о своём аккаунте вы видите сами: в профиле и в истории тестов.",
             "Друзья, которых вы приняли, видят ваше имя, имя пользователя и фото, а также показатели по тестам: сколько тестов вы прошли, ваш лучший и средний результат и когда был последний тест. Ваших ответов и адреса почты они не видят.",
-            "Когда вы отправляете кому-то запрос в друзья или кто-то отправляет его вам, этот человек видит ваше имя, имя пользователя и фото.",
+            "Когда вы отправляете кому-то запрос в друзья, этот человек видит ваше имя, имя пользователя и фото. Когда запрос отправляют вам, отправитель видит только ваше имя пользователя, пока вы не примете запрос.",
             "Люди, которые ведут Exampeak, могут видеть сохранённые данные, чтобы сайт работал."
           ]
         },
@@ -314,7 +314,7 @@ export const legalTexts: Record<Language, LegalTexts> = {
           paragraphs: [
             "Öz hesabınız haqqında hər şeyi profilinizdə və test tarixçənizdə görürsünüz.",
             "Qəbul etdiyiniz dostlar adınızı, istifadəçi adınızı, şəklinizi və test göstəricilərinizi görür: neçə test həll etdiyinizi, ən yaxşı və orta nəticənizi və sonuncu testi nə vaxt həll etdiyinizi. Onlar cavablarınızı və e-poçt ünvanınızı görmür.",
-            "Kiməsə dostluq sorğusu göndərəndə və ya kimsə sizə göndərəndə, həmin şəxs adınızı, istifadəçi adınızı və şəklinizi görür.",
+            "Kiməsə dostluq sorğusu göndərəndə, həmin şəxs adınızı, istifadəçi adınızı və şəklinizi görür. Kimsə sizə sorğu göndərəndə isə, siz onu qəbul edənə qədər həmin şəxs yalnız istifadəçi adınızı görür.",
             "Exampeak-i idarə edənlər saytın işləməsi üçün saxlanılan məlumatları görə bilər."
           ]
         },

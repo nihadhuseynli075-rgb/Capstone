@@ -197,7 +197,8 @@ The API's `GET /api/profile/username-available?username=...` answers the form's
 hint, and `findProfileByUsername` in `apps/api/src/repositories/profileRepository.ts`
 is what the friends feature looks students up by. It returns the whole profile,
 email included, so whatever shows the result to another student has to cut it
-down to name, username and photo first.
+down first: to name, username and photo at most, and to the username alone for
+somebody who has not accepted their request yet.
 
 Run `supabase/migrations/0012_usernames.sql` (it is part of `run-all.sql`)
 before this version of the API: the profile page reports the missing column,

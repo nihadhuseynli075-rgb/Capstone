@@ -140,7 +140,8 @@ export async function findProfile(id: string): Promise<StudentProfile | null> {
  * anybody's (too long, a space in it) simply finds nothing.
  *
  * This is the whole profile, email included. Anything that shows the result to
- * another student has to cut it down to name, username and photo first.
+ * another student has to cut it down first: to name, username and photo at
+ * most, and to the username alone before that student has accepted a request.
  */
 export async function findProfileByUsername(username: string): Promise<StudentProfile | null> {
   const stored = normalizeUsername(username);

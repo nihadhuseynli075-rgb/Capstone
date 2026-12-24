@@ -74,7 +74,7 @@ async function authorFor(reader: Student) {
 
 /** Nothing of the name, in either order or alone, and nothing of the photo. */
 function givesNothingAway(raw: string): void {
-  assert.doesNotMatch(raw, /Leyla|Testova/);
+  assert.doesNotMatch(raw, /leyla|testova/i);
   assert.ok(!raw.includes("leyla-photo") && !raw.includes("googleusercontent"), raw);
 }
 
@@ -116,7 +116,9 @@ before(async () => {
   admin = (await call(null, "POST", "/admin/login", { password })).body.token;
 
   author = await student(NAME);
-  const [profile] = await rest("PATCH", `profiles?id=eq.${author.id}`, { avatar_url: PHOTO });
+  // A username with nothing of the name in it, unlike the one made at sign-up,
+  // so that every trace of the name in an answer counts.
+  const [profile] = await rest("PATCH", `profiles?id=eq.${author.id}`, { avatar_url: PHOTO, username: "blue_kite" });
   username = profile.username;
   assert.ok(username, "the author has no username");
 
@@ -138,6 +140,65 @@ after(async () => {
   api.closeAllConnections();
   await new Promise((resolve) => api.close(resolve));
   await standin.close();
+});
+
+describe("a friend request", () => {
+  const known = () => ({ id: author.id, fullName: NAME, username, avatarUrl: PHOTO });
+  const stranger = () => ({ id: author.id, fullName: `@${username}`, username, avatarUrl: null });
+  const ask = (from: Student, whom: string) => call(from.token, "POST", "/friends/requests", { emailOrUsername: whom });
+  const friendsPage = async (reader: Student) => {
+    const answer = await call(reader.token, "GET", "/friends");
+    assert.equal(answer.status, 200, answer.raw);
+    return answer;
+  };
+
+  test("shows whoever asks only the username until it is accepted, asked by username or by email", async () => {
+    const [{ email }] = await rest("GET", `profiles?id=eq.${author.id}&select=email`);
+
+    for (const whom of [`@${username}`, email as string]) {
+      const asking = await student("Other Student");
+      const sent = await ask(asking, whom);
+      assert.equal(sent.status, 201, sent.raw);
+      assert.deepEqual(sent.body, { outcome: "requested", person: stranger() });
+      givesNothingAway(sent.raw);
+
+      const waiting = await friendsPage(asking);
+      const [{ requestId, sentAt, ...person }] = waiting.body.outgoing;
+      assert.ok(requestId && sentAt);
+      assert.deepEqual(person, stranger());
+      givesNothingAway(waiting.raw);
+      // Asking twice is refused, and says no more than that.
+      givesNothingAway((await ask(asking, whom)).raw);
+
+      const accepted = await call(author.token, "POST", `/friends/requests/${requestId}/accept`);
+      assert.equal(accepted.status, 200, accepted.raw);
+      const [{ id, fullName, username: handle, avatarUrl }] = (await friendsPage(asking)).body.friends;
+      assert.deepEqual({ id, fullName, username: handle, avatarUrl }, known());
+    }
+  });
+
+  test("shows whoever is asked who is asking", async () => {
+    const asked = await student("Other Student");
+    await befriend(author, asked, "pending");
+    const [{ id, fullName, username: handle, avatarUrl }] = (await friendsPage(asked)).body.incoming;
+    assert.deepEqual({ id, fullName, username: handle, avatarUrl }, known());
+  });
+
+  test("answers with the name at once when the other student had already asked", async () => {
+    const asked = await student("Other Student");
+    await befriend(author, asked, "pending");
+    const sent = await ask(asked, `@${username}`);
+    assert.equal(sent.status, 200, sent.raw);
+    assert.deepEqual(sent.body, { outcome: "accepted", person: known() });
+  });
+
+  test("shows only the username again after a friendship has ended", async () => {
+    const former = await student("Former Friend");
+    const [{ id }] = await befriend(former, author, "accepted");
+    assert.equal((await call(author.token, "DELETE", `/friends/${id}`)).status, 200);
+    givesNothingAway((await ask(former, `@${username}`)).raw);
+    givesNothingAway((await friendsPage(former)).raw);
+  });
 });
 
 describe("the author of a test for everyone", () => {
