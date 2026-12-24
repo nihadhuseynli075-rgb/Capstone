@@ -1,6 +1,6 @@
 import { ApiError } from "../services/apiClient";
 import { answersToSend, clearActiveTest, markHandedIn, papersToHandIn, secondsTaken, type ActiveTest } from "./examSession";
-import { STILL_MARKING_MAX_WAIT_MS, STILL_MARKING_RETRY_MS, isStillMarking } from "./handedIn";
+import { STILL_MARKING_MAX_WAIT_MS, STILL_MARKING_RETRY_MS, isGone, isStillMarking } from "./handedIn";
 
 /*
  * Papers whose time ran out while no exam page was open for them: the student
@@ -10,8 +10,8 @@ import { STILL_MARKING_MAX_WAIT_MS, STILL_MARKING_RETRY_MS, isStillMarking } fro
  * shared package).
  */
 
-/** What became of one: marked, refused by an API that still refuses late tests, or not sent, with the reason. */
-export type LateHandIn = "sent" | "refused" | { cause: unknown };
+/** What became of one: marked, refused by an API that still refuses late tests, gone from the API, or not sent, with the reason. */
+export type LateHandIn = "sent" | "refused" | "gone" | { cause: unknown };
 
 type Send = (testId: string, answers: ReturnType<typeof answersToSend>, timeTakenSeconds: number) => Promise<unknown>;
 
@@ -31,6 +31,10 @@ export async function handInTimeUp(paper: ActiveTest, send: Send, retryMs = STIL
       if (code === "already-submitted" || code === "time-expired") {
         clearActiveTest(testId);
         return code === "time-expired" ? "refused" : "sent";
+      }
+      if (isGone(cause)) {
+        clearActiveTest(testId);
+        return "gone";
       }
       if (!isStillMarking(cause) || Date.now() >= giveUpAt) return { cause };
       await new Promise((resolve) => setTimeout(resolve, retryMs));

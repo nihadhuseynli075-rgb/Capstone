@@ -12,7 +12,7 @@ buckets and sign-in all stay in Nihad's Supabase project.
 
 ## Before you start
 
-- Supabase is set up as in the README (the migrations 0001 to 0023 run: a new
+- Supabase is set up as in the README (the migrations 0001 to 0024 run: a new
   project with `supabase/run-all.sql` once, the live one with only the numbered
   files it has not had yet, one at a time and never `run-all.sql` again; and the
   Email provider on). **Do not deploy the
@@ -59,7 +59,9 @@ Why these, in case they look odd:
 | `SUPABASE_SECRET_KEY` | the **secret** key (Project settings → API keys) |
 | `ADMIN_PASSWORD` | a real password. Blank keeps the admin dashboard shut in production |
 | `WEB_ORIGIN` | `https://placeholder.invalid` for now; fixed in step 3 |
-| `TRUST_PROXY` | `1` |
+| `TRUST_PROXY` | leave it out at first; the right number is read from the log below |
+| `LOG_PROXY_CHAIN` | `1` until `TRUST_PROXY` is set, then remove it |
+| `UNFINISHED_TEST_DAYS` | optional; tests started and never handed in are deleted after this many days, 30 if blank. `0` is never, `1` to `15` is refused. The site says "after 30 days" (see the README) |
 | `OPENAI_API_KEY` | optional; ChatGPT: explains mistakes, writes draft questions and marks written answers. Takes precedence over Gemini |
 | `OPENAI_MODEL` | optional; blank is `gpt-6-luna` |
 | `AI_DAILY_EXPLANATIONS` | optional; the most explanations students can ask for in a day, 300 if blank |
@@ -71,13 +73,28 @@ Why these, in case they look odd:
 `API_PORT` matters: the API reads `API_PORT`, not Render's `PORT`, and Render
 expects the service on 10000 unless told otherwise.
 
-`TRUST_PROXY=1` matters too. Every request reaches the API through Render's
-proxy, and without it the API sees them all as coming from one address. The
-admin sign-in locks an address out for 15 minutes after 10 wrong passwords, so
-anyone could keep the real admin out just by guessing badly every quarter of an
-hour. The limits on starting tests, on AI marking and on friend requests would
-be shared by every student the same way. The API prints a warning at startup
-when this is missing in production.
+`TRUST_PROXY` matters too: it is how many proxies a request goes through before
+it reaches the API. The admin sign-in locks an address out for 15 minutes after
+10 wrong passwords, and starting tests, AI marking and friend requests are
+limited per address as well. Too low, and the API counts one of Render's
+machines instead of the visitor: everybody shares one address, and anyone could
+keep the real admin out just by guessing badly every quarter of an hour. Too
+high, and a visitor can make up an address of their own for every request, so
+no limit holds for them. The API prints a warning at startup when it is missing
+in production.
+
+Do not guess the number. Once the API runs (below):
+
+1. With `LOG_PROXY_CHAIN` set to `1`, open
+   `https://exampeak-api.onrender.com/health?proxy=myword` once yourself, with a
+   word of your own (letters and digits, at most 20) and without a VPN.
+2. Open the service's **Logs** and find the line that starts with
+   `[proxy] myword:`. The first address in it is your own, and it ends with
+   the `TRUST_PROXY` that fits.
+3. Set `TRUST_PROXY` to exactly that number and remove `LOG_PROXY_CHAIN`.
+
+At most five lines are written per start. If yours does not come, restart the
+service and open the address again.
 
 Create it, wait for the deploy, then open
 `https://exampeak-api.onrender.com/health` (your exact URL is at the top of the

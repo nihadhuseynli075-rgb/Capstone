@@ -460,6 +460,10 @@ const en = {
   "exam.resumeBody":
     "{title}: {answered} of {n} question answered. Starting a new test can replace it.|{title}: {answered} of {n} questions answered. Starting a new test can replace it.",
   "exam.resume": "Resume test",
+  // The API's UNFINISHED_TEST_DAYS, which is 30 when it is not set.
+  "exam.resumeDeleted": "An unfinished test is deleted after 30 days.",
+  // The API says that a test this browser still holds is not there any more.
+  "exam.gone": "This test no longer exists, so it can't be handed in. It was removed from this browser too.",
   // On every page but the exam's own: a paper whose time ran out while the
   // student was elsewhere is sent by itself, and this says what became of it.
   "exam.expiredTitle": "Time ran out on this test",
@@ -818,6 +822,8 @@ const en = {
   "maker.friendsOnlyHint": "Only your friends see it, on your page.",
   "maker.everyone": "Everyone",
   "maker.everyoneHint": "Listed under Everyone's tests for all students. Anyone who takes it can report a question that is wrong.",
+  "maker.everyoneShows":
+    "Next to this test, students who are not your friends see only your username, @{username}, not your name or photo. You can change your username in your profile.",
   "maker.questionsTitle": "Questions",
   "maker.questionsEmpty": "No questions yet. Write one, or add some from the question bank.",
   "maker.writeQuestion": "Write a question",
@@ -1323,6 +1329,8 @@ const ru: Dictionary = {
   "exam.resumeBody":
     "{title}: отвечено {answered} из {n} вопроса. Если начать новый тест, он может заменить этот.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, он может заменить этот.|{title}: отвечено {answered} из {n} вопросов. Если начать новый тест, он может заменить этот.",
   "exam.resume": "Продолжить тест",
+  "exam.resumeDeleted": "Незаконченный тест удаляется через 30 дней.",
+  "exam.gone": "Этого теста больше нет, поэтому сдать его нельзя. Из этого браузера он тоже удалён.",
   "exam.expiredTitle": "Время на этот тест вышло",
   "exam.expiredSent": "{title}: ваши ответы сданы.",
   "exam.seeResult": "Посмотреть результат",
@@ -1649,6 +1657,8 @@ const ru: Dictionary = {
   "maker.friendsOnlyHint": "Его видят только ваши друзья, на вашей странице.",
   "maker.everyone": "Все",
   "maker.everyoneHint": "Появится в разделе «Тесты для всех». Любой, кто его пройдёт, может сообщить о неверном вопросе.",
+  "maker.everyoneShows":
+    "Рядом с этим тестом те, кто не у вас в друзьях, увидят только ваше имя пользователя, @{username}, без вашего имени и фото. Имя пользователя можно изменить в профиле.",
   "maker.questionsTitle": "Вопросы",
   "maker.questionsEmpty": "Вопросов пока нет. Напишите свой или добавьте из банка вопросов.",
   "maker.writeQuestion": "Написать вопрос",
@@ -2148,6 +2158,8 @@ const az: Dictionary = {
   "exam.resumeTitle": "Yarımçıq testiniz var",
   "exam.resumeBody": "{title}: {n} sualdan {answered} cavablandırılıb. Yeni test başlasanız, o, bu testi əvəz edə bilər.",
   "exam.resume": "Testə davam et",
+  "exam.resumeDeleted": "Yarımçıq test 30 gündən sonra silinir.",
+  "exam.gone": "Bu test artıq mövcud deyil, ona görə onu təhvil vermək olmaz. O, bu brauzerdən də silindi.",
   "exam.expiredTitle": "Bu testin vaxtı bitdi",
   "exam.expiredSent": "{title}: cavablarınız təhvil verildi.",
   "exam.seeResult": "Nəticəyə bax",
@@ -2471,6 +2483,8 @@ const az: Dictionary = {
   "maker.friendsOnlyHint": "Onu yalnız dostlarınız, sizin səhifənizdə görür.",
   "maker.everyone": "Hamı",
   "maker.everyoneHint": "«Hamı üçün testlər» bölməsində görünəcək. Testi keçən hər kəs səhv sualı bildirə bilər.",
+  "maker.everyoneShows":
+    "Bu testin yanında dostunuz olmayan şagirdlər yalnız istifadəçi adınızı, @{username}, görəcək, adınızı və şəklinizi yox. İstifadəçi adınızı profilinizdə dəyişə bilərsiniz.",
   "maker.questionsTitle": "Suallar",
   "maker.questionsEmpty": "Hələ sual yoxdur. Bir sual yazın və ya sual bankından əlavə edin.",
   "maker.writeQuestion": "Sual yaz",

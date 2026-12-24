@@ -102,6 +102,9 @@ async function rowsInvolving(me: string): Promise<FriendshipRow[]> {
 // People
 // ---------------------------------------------------------------------------
 
+/** What a student is called when there is no name that can be shown. */
+const UNNAMED = "Exampeak student";
+
 export function toPerson(row: Record<string, unknown>): FriendPerson {
   // Cleaned as the profile page cleans a new name, so one saved before that,
   // made only of characters that draw nothing, does not show as a blank.
@@ -114,9 +117,26 @@ export function toPerson(row: Record<string, unknown>): FriendPerson {
     // of it to somebody who was not given it. Every profile has a name, so this
     // only covers a row that has been edited by hand, or an unreadable one, or a
     // name that would pass for somebody who runs the site (see isReservedName).
-    fullName: isReadableName(name) && !isReservedName(name) ? name : "Exampeak student",
+    fullName: isReadableName(name) && !isReservedName(name) ? name : UNNAMED,
     username: isReservedName(username) ? "" : username,
     avatarUrl: typeof row.avatar_url === "string" && row.avatar_url.length > 0 ? row.avatar_url : null
+  };
+}
+
+/**
+ * A person as a student who is not their friend may see them: by username
+ * alone, without the name and the photo.
+ *
+ * The username stands in the place of the name, so a page that expects a name
+ * there, one opened before this was so included, has something to print and to
+ * take the letters of the empty photo from.
+ */
+export function asStranger(person: FriendPerson): FriendPerson {
+  return {
+    id: person.id,
+    fullName: person.username ? `@${person.username}` : UNNAMED,
+    username: person.username,
+    avatarUrl: null
   };
 }
 

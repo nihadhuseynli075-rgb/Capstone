@@ -16,6 +16,7 @@ import { useAuth } from "../features/auth/AuthContext";
 import { currentRoute, signInRoute } from "../features/auth/returnPath";
 import { fill } from "../features/friends/fill";
 import { PhotoError } from "../features/profile/preparePhoto";
+import { useProfile } from "../features/profile/ProfileContext";
 import { needsSignInAgain } from "../features/profile/profileText";
 import { picksAgain, type Picks } from "../features/studentTests/bankPicks";
 import { StudentTestErrorBanner } from "../features/studentTests/StudentTestLists";
@@ -165,6 +166,7 @@ export function MakeTestPage() {
 function TestMaker({ account }: { account: string | null }) {
   const { language, t } = useLanguage();
   const { user, configured } = useAuth();
+  const { profile } = useProfile();
   const editingId = useRouteParam("id");
 
   const [catalog, setCatalog] = useState<CatalogSubject[] | null>(null);
@@ -604,6 +606,11 @@ function TestMaker({ account }: { account: string | null }) {
               <span>
                 <strong>{choice === "friends" ? t("maker.friendsOnly") : t("maker.everyone")}</strong>
                 <span className="field-hint">{choice === "friends" ? t("maker.friendsOnlyHint") : t("maker.everyoneHint")}</span>
+                {choice === "public" && profile?.username && (
+                  <span className="field-hint">
+                    {fill(t("maker.everyoneShows"), { username: profile.username })}
+                  </span>
+                )}
               </span>
             </label>
           ))}

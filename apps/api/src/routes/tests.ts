@@ -41,6 +41,7 @@ import {
   getAttempt,
   isMidSave,
   listAttempts,
+  notFoundMeansGone,
   pauseAttempt,
   PauseUnavailableError,
   resumeAttempt,
@@ -103,6 +104,15 @@ const submissionInProgress = {
   code: "submission-in-progress",
   message: "This test is still being marked. Wait a moment."
 } as const;
+
+/**
+ * The answer about a test that is not there. The code is only on it when the
+ * test is surely gone (deleted unfinished after 30 days, say): the browser
+ * then drops its own copy, and nothing else that answers 404 may make it.
+ */
+async function testNotFound(): Promise<{ code?: "test-gone"; message: string }> {
+  return { ...((await notFoundMeansGone()) ? { code: "test-gone" as const } : {}), message: "That test could not be found." };
+}
 
 const generateSchema = z
   .object({
@@ -375,7 +385,7 @@ function admitOnTime(attemptId: string, at: number): void {
  * process holds all of them; a deployment with several would need the claim in
  * the database.
  */
-const submissionsInFlight = new Set<string>();
+export const submissionsInFlight = new Set<string>();
 
 /**
  * Written answers the AI marker may be asked to mark in an hour: for one
@@ -519,7 +529,7 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
     const attempt = await getAttempt(request.params.attemptId);
 
     if (!attempt) {
-      return response.status(404).json({ message: "That test could not be found." });
+      return response.status(404).json(await testNotFound());
     }
 
     // The code lets the browser tell this apart from a refusal that is final:
@@ -698,7 +708,7 @@ for (const action of ["pause", "resume"] as const) {
       }
 
       const attempt = await getAttempt(String(request.params.attemptId));
-      if (!attempt) return response.status(404).json({ message: "That test could not be found." });
+      if (!attempt) return response.status(404).json(await testNotFound());
       if (attempt.studentKey !== studentKey) {
         return response.status(403).json({ code: "not-yours", message: "That test belongs to a different student." });
       }
@@ -852,7 +862,7 @@ testsRouter.get("/attempts/:attemptId", async (request, response, next) => {
     const attempt = await getAttempt(request.params.attemptId);
 
     if (!attempt) {
-      return response.status(404).json({ message: "That test could not be found." });
+      return response.status(404).json(await testNotFound());
     }
 
     if (attempt.studentKey !== studentKey) {

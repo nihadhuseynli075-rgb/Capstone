@@ -30,6 +30,10 @@
 
 # ---- English --------------------------------------------------------------
 
+["dim-2026-04-12-variant-a:q5"]
+status = "draft"
+missing = "Needs the text of the announcement, which is not in the sheet: without it more than one of the options could be right."
+
 ["dim-2026-04-12-variant-a:q6"]
 # The sheet dropped the final full stop of "p.m." from two options.
 options = [
@@ -59,9 +63,14 @@ missing = "Needs the Komodo dragon reading passage, which is not in the sheet."
 ["dim-2026-04-12-variant-a:q12"]
 missing = "Also needs the Komodo dragon reading passage."
 
+["dim-2026-04-12-variant-a:q22"]
+# The sheet says "the underlined word", which the site cannot underline.
+prompt = "Choose the antonym of the word “noisy”: “The central street is very noisy.”"
+
 # ---- Russian Language -----------------------------------------------------
 # The sheet has these in English around the Russian material. Put into
-# Russian here; «quoted» Russian is exactly as Nihad typed it.
+# Russian here; «quoted» Russian is exactly as Nihad typed it. Questions answerable from
+# the options alone do not speak of the text, since students do not see it.
 
 ["dim-2026-04-12-variant-a:q27"]
 translated = true
@@ -180,11 +189,11 @@ missing = "Needs the text «Приезд бабушки». Check the spelling of
 
 ["dim-2026-04-12-variant-a:q43"]
 translated = true
-prompt = "Какое слово в тексте является синонимом слова «моментально»?"
+prompt = "Какое слово является синонимом слова «моментально»?"
 
 ["dim-2026-04-12-variant-a:q44"]
 translated = true
-prompt = "Какое слово в тексте соответствует по значению фразеологизму «зарубить на носу»?"
+prompt = "Какое слово соответствует по значению фразеологизму «зарубить на носу»?"
 
 ["dim-2026-04-12-variant-a:q45"]
 translated = true
@@ -216,7 +225,7 @@ missing = "Needs the Swarovski text with its numbered sentences."
 
 ["dim-2026-04-12-variant-a:q48"]
 translated = true
-prompt = "Какое слово в тексте соответствует значению «обработка твёрдой поверхности трением, чтобы сделать её гладкой или придать ей определённую форму»?"
+prompt = "Какое слово соответствует значению «обработка твёрдой поверхности трением, чтобы сделать её гладкой или придать ей определённую форму»?"
 options = ["иллюзия", "возможность", "аксессуар", "коллекция", "шлифовка"]
 check = "The definition and the options were in English in the sheet (\"grinding / polishing\"...) and were put back into Russian. Check they match the paper."
 
@@ -234,7 +243,7 @@ missing = "Needs the Swarovski text. The statements were in English in the sheet
 
 ["dim-2026-04-12-variant-a:q50"]
 translated = true
-prompt = "Какое выражение употреблено в тексте в переносном значении?"
+prompt = "Какое выражение употреблено в переносном значении?"
 options = ["хрустальная империя", "цветные кристаллы", "обрабатывать вручную", "небольшая мастерская", "искусственные бриллианты"]
 check = "The options were in English in the sheet (\"crystal empire\"...) and were put back into Russian. Check they match the paper."
 
@@ -260,7 +269,7 @@ missing = "Needs the Swarovski text. The options were in English in the sheet."
 
 ["dim-2026-04-12-variant-a:q53"]
 translated = true
-prompt = "Какой фразеологизм соответствует по значению слову «обмануть» в тексте?"
+prompt = "Какой фразеологизм соответствует по значению слову «обмануть»?"
 check = "The sheet gives the word only in English (\"deceive\"). Check the exact Russian word on the paper."
 
 ["dim-2026-04-12-variant-a:q54"]
@@ -332,7 +341,8 @@ missing = "Also needs the Bigfoot reading passage."
 # The passage titles «Блоха и овчина» and «Суть разных профессий» are
 # translated back from the sheet's English titles; the paper's own wording
 # may differ. Questions answerable from the options alone drop the
-# "Passage ..." label the sheet added, since students do not see the text.
+# "Passage ..." label the sheet added and do not speak of the text, since
+# students do not see it.
 
 ["dim-2026-04-26-variant-d:q27"]
 translated = true
@@ -414,7 +424,7 @@ missing = "Needs the text «Блоха и овчина» (title translated back 
 
 ["dim-2026-04-26-variant-d:q40"]
 translated = true
-prompt = "Какое слово в тексте соответствует фразеологизму «как сквозь землю провалиться»?"
+prompt = "Какое слово соответствует фразеологизму «как сквозь землю провалиться»?"
 
 ["dim-2026-04-26-variant-d:q41"]
 translated = true
@@ -431,7 +441,7 @@ missing = "Needs the text «Блоха и овчина» (title translated back 
 
 ["dim-2026-04-26-variant-d:q42"]
 translated = true
-prompt = "Какое слово в тексте является синонимом слова «великолепный»?"
+prompt = "Какое слово является синонимом слова «великолепный»?"
 
 ["dim-2026-04-26-variant-d:q43"]
 translated = true
@@ -477,7 +487,7 @@ guide = """Полный балл: верно объяснено значение
 
 ["dim-2026-04-26-variant-d:q47"]
 translated = true
-prompt = "Какое выражение употреблено в тексте в переносном значении?"
+prompt = "Какое выражение употреблено в переносном значении?"
 
 ["dim-2026-04-26-variant-d:q48"]
 translated = true
@@ -501,7 +511,7 @@ missing = "Needs the text «Суть разных профессий» with its 
 
 ["dim-2026-04-26-variant-d:q50"]
 translated = true
-prompt = "Объясните значение подчёркнутого в тексте выражения «терпеливое выхаживание»."
+prompt = "Объясните значение выражения «терпеливое выхаживание»."
 options = [
   "умение отдыхать от работы",
   "внимательный и заботливый уход",
@@ -526,12 +536,12 @@ missing = "Needs the text «Суть разных профессий». The opti
 
 ["dim-2026-04-26-variant-d:q52"]
 translated = true
-prompt = "Какое слово в тексте соответствует значению «чувство признательности к кому-либо за оказанное добро»?"
+prompt = "Какое слово соответствует значению «чувство признательности к кому-либо за оказанное добро»?"
 check = "The definition was in English in the sheet; check the Russian wording against the paper."
 
 ["dim-2026-04-26-variant-d:q53"]
 translated = true
-prompt = "Какой фразеологизм в тексте соответствует по значению слову «много»?"
+prompt = "Какой фразеологизм соответствует по значению слову «много»?"
 
 ["dim-2026-04-26-variant-d:q54"]
 translated = true

@@ -112,7 +112,7 @@ const fromSchema = z.coerce.number().int().min(0).max(1_000_000).catch(0);
 /** Tests published for everyone, newest first, a page at a time. */
 studentTestsRouter.get("/community", async (request, response, next) => {
   try {
-    response.json(await listPublicTests(fromSchema.parse(request.query.from ?? 0)));
+    response.json(await listPublicTests(accountOf(response).id, fromSchema.parse(request.query.from ?? 0)));
   } catch (error) {
     next(error);
   }

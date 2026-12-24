@@ -26,8 +26,8 @@ const HOUR_MS = 60 * 60_000;
 
 /** How long a timed paper that could not be sent is kept once its time has run out (see lateHandIn). */
 const KEPT_AFTER_TIME_UP_MS = 14 * 24 * HOUR_MS;
-/** How long an untimed or paused paper is kept after its last answer. */
-const KEPT_UNUSED_MS = 14 * 24 * HOUR_MS;
+/** How long an untimed or paused paper is kept after its last answer: as long as the page says (exam.resumeDeleted), and the API keeps it. */
+const KEPT_UNUSED_MS = 30 * 24 * HOUR_MS;
 /** Longer than this (diagrams inside it, without Supabase), a paper stays in its tab only: the store is small and holds the sign-in too. */
 const KEPT_MAX_LENGTH = 1_500_000;
 

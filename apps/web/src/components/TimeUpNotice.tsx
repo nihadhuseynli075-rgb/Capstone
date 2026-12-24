@@ -102,15 +102,15 @@ export function TimeUpNotice({ userId, path }: { userId: string | null; path: st
   return (
     <div role="status" className="time-up-notices">
       {notices.map(({ test, outcome }) => (
-        <section className="resume-banner" key={test.id} aria-label={t("exam.expiredTitle")}>
+        <section className="resume-banner" key={test.id} aria-label={noticeTitle(test, outcome)}>
           <div>
-            <strong>{t("exam.expiredTitle")}</strong>
+            <strong>{noticeTitle(test, outcome)}</strong>
             <p>{noticeText(paperTitle(test, t, tn), outcome)}</p>
           </div>
 
           {outcome === "sent" ? (
             <a href={`#/results/${test.id}`}>{t("exam.seeResult")}</a>
-          ) : outcome === "refused" ? (
+          ) : outcome === "refused" || outcome === "gone" ? (
             !inBuilder && <a href="#/build">{t("exam.newTest")}</a>
           ) : (
             <button type="button" className="primary-button" onClick={lookAgain}>
@@ -122,7 +122,12 @@ export function TimeUpNotice({ userId, path }: { userId: string | null; path: st
     </div>
   );
 
+  function noticeTitle(test: ActiveTest["test"], outcome: LateHandIn): string {
+    return outcome === "gone" ? paperTitle(test, t, tn) : t("exam.expiredTitle");
+  }
+
   function noticeText(title: string, outcome: LateHandIn): string {
+    if (outcome === "gone") return t("exam.gone");
     if (outcome === "sent") return fill(t("exam.expiredSent"), { title });
     if (outcome === "refused") {
       return fill(t("exam.expiredBody"), { title }) + (inBuilder ? ` ${t("exam.expiredStartBelow")}` : "");

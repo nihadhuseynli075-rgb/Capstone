@@ -73,8 +73,10 @@ dashboard shows a banner, so this is never a silent surprise.
    saves in several steps, and looks for the function again every five
    minutes. `0023` lets an admin who takes a student-made test off the public
    list keep it off until they allow it again, and tell its maker; it may be
-   run before or after the API is deployed.) On a project that has
-   `0001`-`0017` already, these six on their
+   run before or after the API is deployed. `0024` corrects thirteen questions
+   of the April 2026 papers that speak of a text the site does not show, only
+   where nobody has corrected them by hand; it may be run at any time too.) On
+   a project that has `0001`-`0017` already, these seven on their
    own are enough, in this order and one file at a time:
    [`0019_age_checks.sql`](supabase/migrations/0019_age_checks.sql) first, on
    its own, once the API and the web app from the same commit are deployed;
@@ -82,9 +84,10 @@ dashboard shows a banner, so this is never a silent surprise.
    [`0018_private_avatars.sql`](supabase/migrations/0018_private_avatars.sql),
    [`0020_student_tests_and_reports.sql`](supabase/migrations/0020_student_tests_and_reports.sql),
    [`0021_pause_custom_tests.sql`](supabase/migrations/0021_pause_custom_tests.sql),
-   [`0022_private_picture_list_and_test_counts.sql`](supabase/migrations/0022_private_picture_list_and_test_counts.sql)
+   [`0022_private_picture_list_and_test_counts.sql`](supabase/migrations/0022_private_picture_list_and_test_counts.sql),
+   [`0023_tests_taken_off_the_list.sql`](supabase/migrations/0023_tests_taken_off_the_list.sql)
    and
-   [`0023_tests_taken_off_the_list.sql`](supabase/migrations/0023_tests_taken_off_the_list.sql).
+   [`0024_questions_without_a_text.sql`](supabase/migrations/0024_questions_without_a_text.sql).
 6. Under **Authentication → Providers**, make sure Email is enabled. Google is
    optional and has its own steps, below.
 7. Restart the API. `GET /health` should now report `"storageMode": "supabase"`.
@@ -411,10 +414,29 @@ scripts/              End-to-end smoke test
 Starting a test (600 per address in ten minutes), AI marking of written answers
 (300 answers per address in an hour, besides 30 per student), sending friend
 requests (300 per address in an hour, besides 30 per account, since each one
-looks somebody up) and admin sign-in are limited per address. Most hosts put a proxy in front
-of the API, and then every request looks like it comes from the proxy: set
-`TRUST_PROXY=1` in the API's settings there (the number of proxies in front of
-it). Leave it at `0` locally.
+looks somebody up) and admin sign-in are limited per address. Most hosts put one or more
+proxies in front of the API, and then every request looks like it comes from a proxy
+until `TRUST_PROXY` says how many there are. Leave it at `0` locally.
+
+Do not guess the number:
+
+1. Set `LOG_PROXY_CHAIN=1` in the API's settings on the host.
+2. Open `/health?proxy=<word>` on the API's address once yourself, with a word of
+   your own (letters and digits, at most 20) and without a VPN.
+3. Read the line with your word in the host's log. The first address in it is your own.
+4. Set `TRUST_PROXY` to exactly the number in that line.
+5. Remove `LOG_PROXY_CHAIN` again.
+
+Too low, and the API still counts a proxy instead of the visitor, so everybody shares
+one allowance and anyone can lock the admin out. Too high, and a visitor can make up an
+address of their own for every request, so no limit holds for them. At most five lines
+are written per start.
+
+Tests that were started and never handed in are deleted after 30 days, once a day.
+`UNFINISHED_TEST_DAYS` changes that: `0` never deletes them, and `1` to `15` is refused
+at the start, because browsers keep a late test for 14 days and hand it in then. The site
+tells students "after 30 days" (`exam.resumeDeleted` in `apps/web/src/lib/i18n.tsx`, in
+three languages), so change that sentence with the setting.
 
 ## Where things stand
 

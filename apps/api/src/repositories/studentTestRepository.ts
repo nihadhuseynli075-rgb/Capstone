@@ -12,7 +12,7 @@ import { isUuid } from "../lib/ids";
 import { PublicError } from "../lib/publicError";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
 import { bankIdsOf } from "../services/studentTests";
-import { peopleById } from "./friendRepository";
+import { asStranger, friendIdsOf, peopleById } from "./friendRepository";
 
 /**
  * Tests students made themselves, kept in `student_tests` (migration 0020).
@@ -152,16 +152,20 @@ function toRow(draft: StudentTestDraft) {
  * Tests as a list shows them, with their authors; a test whose author cannot
  * be shown is left out. A bank question that has left the bank since is not
  * counted, as it is not on the paper either.
+ *
+ * `knows` says whether the reader is a friend of that author, or the author:
+ * anybody else is given the username only (see asStranger).
  */
-async function summarise(rows: Row[]): Promise<StudentTestSummary[]> {
+async function summarise(rows: Row[], knows: (authorId: string) => boolean): Promise<StudentTestSummary[]> {
   const listed = rows.map((row) => ({ row, ...questionsOf(row) }));
   const [people, inBank] = await Promise.all([
     peopleById([...new Set(rows.map((row) => row.owner_id as string))]),
     stillInBank([...new Set(listed.flatMap((test) => test.bankIds))])
   ]);
   return listed.flatMap(({ row, written, bankIds }) => {
-    const author = people.get(row.owner_id as string);
-    if (!author) return [];
+    const person = people.get(row.owner_id as string);
+    if (!person) return [];
+    const author = knows(person.id) ? person : asStranger(person);
     const { ownerId: _ownerId, items: _items, updatedAt: _updatedAt, takenDownAt: _takenDownAt, ...shown } = toTest(row);
     return [{ ...shown, questionCount: written + bankIds.filter((id) => inBank.has(id)).length, author }];
   });
@@ -199,16 +203,18 @@ export async function listTestsBy(ownerId: string, everything: boolean): Promise
     return query.order("created_at", { ascending: false });
   });
   if (error) throw testsError("load their tests", error);
-  return summarise(data);
+  return summarise(data, () => everything);
 }
 
 /**
- * The tests published for everyone, newest first, `limit` at a time. `next` is
+ * The tests published for everyone, as the student `viewer` may see them,
+ * newest first, `limit` at a time. `next` is
  * the row to go on from, or null at the end. It counts the rows of the
  * database, not the tests shown: one whose author cannot be shown is left out
  * after they are read.
  */
 export async function listPublicTests(
+  viewer: string,
   from = 0,
   limit = 50
 ): Promise<{ tests: StudentTestSummary[]; next: number | null }> {
@@ -223,7 +229,9 @@ export async function listPublicTests(
       .range(from, from + limit)
   );
   if (error) throw testsError("load the published tests", error);
-  return { tests: await summarise(data.slice(0, limit)), next: data.length > limit ? from + limit : null };
+  const friends = await friendIdsOf(viewer);
+  const tests = await summarise(data.slice(0, limit), (author) => author === viewer || friends.has(author));
+  return { tests, next: data.length > limit ? from + limit : null };
 }
 
 export async function countOwnTests(ownerId: string): Promise<number> {

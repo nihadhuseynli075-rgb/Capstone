@@ -2038,6 +2038,10 @@ export interface StudentTestSummary {
   timeLimitMinutes: number | null;
   questionCount: number;
   createdAt: string;
+  /**
+   * Who made it. A reader who is not their friend is not given the name or the
+   * photo: `fullName` is then the "@" and the username, and `avatarUrl` null.
+   */
   author: FriendPerson;
 }
 

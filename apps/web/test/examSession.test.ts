@@ -294,6 +294,22 @@ describe("a test in progress outlasts its tab (P10)", () => {
     assert.equal(page.localStorage.getItem("examPeak.paper.t1"), null);
   });
 
+  test("one without a time limit is offered for the 30 days that the page names", () => {
+    const DAY = 24 * 60 * MINUTE;
+    const left = (days: number) => {
+      const untimed = paper("t1", { startedAt: Date.now() - days * DAY });
+      untimed.test.settings.timeLimitMinutes = null;
+      session.saveActiveTest(untimed);
+      const progress = JSON.parse(page.localStorage.getItem("examPeak.paperProgress.t1") ?? "{}");
+      page.localStorage.setItem("examPeak.paperProgress.t1", JSON.stringify({ ...progress, savedAt: Date.now() - days * DAY }));
+      newTab();
+      return session.paperToResume()?.test.id;
+    };
+    assert.equal(left(29), "t1");
+    session.clearActiveTest("t1");
+    assert.equal(left(31), undefined);
+  });
+
   test("a hand-in that fails can say that the browser has no room for the test (S1-3)", () => {
     session.saveActiveTest(paper("t1"));
     session.markHandedIn("t1", Date.now());

@@ -4,12 +4,15 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { env, storageMode } from "./lib/env";
 import { PublicError } from "./lib/publicError";
 import { AgeRequiredError, ageRequired } from "./modules/student/accountAge";
+import { deleteUnfinishedAttempts } from "./repositories/attemptRepository";
 import { adminRouter } from "./routes/admin";
 import { catalogRouter } from "./routes/catalog";
 import { friendsRouter } from "./routes/friends";
 import { profileRouter } from "./routes/profile";
 import { studentTestSittingRouter, studentTestsRouter } from "./routes/studentTests";
-import { testsRouter } from "./routes/tests";
+import { submissionsInFlight, testsRouter } from "./routes/tests";
+import { createProxyChainLog } from "./services/proxyChain";
+import { cleanUpDaily } from "./services/unfinishedTests";
 
 const app = express();
 
@@ -91,7 +94,10 @@ app.use(
 // 100kb limit is far too small.
 app.use(express.json({ limit: "5mb" }));
 
-app.get("/health", (_request, response) => {
+const logProxyChain = env.logProxyChain ? createProxyChainLog() : null;
+
+app.get("/health", (request, response) => {
+  logProxyChain?.(request.query.proxy, request.headers["x-forwarded-for"]);
   response.json({ status: "ok", storageMode });
 });
 
@@ -205,8 +211,12 @@ const server = app.listen(env.port, () => {
   // for fifteen minutes, as often as someone cares to repeat it.
   if (env.isProduction && env.trustProxyHops === 0) {
     console.warn(
-      "[api] TRUST_PROXY is 0. Behind a host's proxy (Render, Railway, Fly and the like) set TRUST_PROXY=1, or the admin sign-in, test, AI-marking and friend-request limits treat every visitor as one address and anyone can lock the admin out."
+      "[api] TRUST_PROXY is 0. Behind a host's proxy (Render, Railway, Fly and the like) the admin sign-in, test, AI-marking and friend-request limits then treat every visitor as one address, and anyone can lock the admin out. Do not guess the number: set LOG_PROXY_CHAIN=1, open /health?proxy=<a word of your own> once yourself, read the line with that word in this log, set TRUST_PROXY to exactly the number in it, and remove LOG_PROXY_CHAIN. Too low, and visitors still share one address; too high, and a visitor can make up an address and has no limits."
     );
+  }
+
+  if (env.unfinishedTestDays > 0) {
+    cleanUpDaily(() => deleteUnfinishedAttempts(env.unfinishedTestDays, { keep: submissionsInFlight }));
   }
 });
 

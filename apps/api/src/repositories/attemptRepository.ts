@@ -1,7 +1,9 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { shownTime, type AttemptSummary, type DifficultyMode, type TestSettings, type TopicPerformance } from "@grade9/shared";
+import { env } from "../lib/env";
 import { isUuid } from "../lib/ids";
 import { supabaseAdmin } from "../lib/supabaseAdmin";
+import { isLeftUnfinished, type UnfinishedTest } from "../services/unfinishedTests";
 import { accountIdFor } from "./profileRepository";
 import { readAllPages } from "./questionRepository";
 
@@ -701,6 +703,90 @@ export async function deleteAttemptsFor(studentKey: string): Promise<number> {
   if (error) throw new Error(`Failed to delete test history: ${error.message}`);
 
   return (data ?? []).length;
+}
+
+/** Unfinished attempts looked at, and at most deleted, in one request each. */
+const CLEAN_UP_AT_ONCE = 50;
+
+/**
+ * Deletes the attempts that were started and never handed in, `days` after
+ * they were left (see isLeftUnfinished), with their questions. Each one's
+ * student is told that by the page. `keep` names those that a hand-in is being
+ * marked for right now. Returns how many went.
+ *
+ * What was read can be out of date by the time of the delete, so that asks for
+ * the same again: still not handed in, and still not paused, or paused as long
+ * ago. A second server doing this at the same time finds nothing left to do.
+ */
+export async function deleteUnfinishedAttempts(
+  days: number,
+  { now = Date.now(), keep = new Set<string>(), restMs = 250 }: { now?: number; keep?: ReadonlySet<string>; restMs?: number } = {}
+): Promise<number> {
+  if (days <= 0) return 0;
+
+  if (!supabaseAdmin) {
+    let deleted = 0;
+    for (const [id, attempt] of memoryAttempts) {
+      const test = {
+        created_at: attempt.createdAt,
+        submitted_at: attempt.submittedAt,
+        time_limit_minutes: attempt.settings.timeLimitMinutes,
+        paused_at: attempt.pausedAt,
+        paused_seconds: attempt.pausedSeconds
+      };
+      if (keep.has(id) || !isLeftUnfinished(test, days, now)) continue;
+      memoryAttempts.delete(id);
+      deleted += 1;
+    }
+    return deleted;
+  }
+
+  const before = new Date(now - days * 24 * 60 * 60 * 1000).toISOString();
+  let deleted = 0;
+  let lastId = "";
+  for (;;) {
+    // Every column, since a database without 0021 has none for a pause.
+    let read = supabaseAdmin
+      .from("test_attempts")
+      .select("*")
+      .is("submitted_at", null)
+      .lt("created_at", before)
+      .order("id")
+      .limit(CLEAN_UP_AT_ONCE);
+    if (lastId) read = read.gt("id", lastId);
+    const { data, error } = await read;
+    if (error) throw new Error(`Failed to read unfinished tests: ${error.message}`);
+
+    const rows = (data ?? []) as Array<UnfinishedTest & { id: string }>;
+    const left = rows.filter((row) => !keep.has(row.id) && isLeftUnfinished(row, days, now));
+
+    for (const paused of [false, true]) {
+      const ids = left.filter((row) => (typeof row.paused_at === "string") === paused).map((row) => row.id);
+      if (ids.length === 0) continue;
+      let remove = supabaseAdmin.from("test_attempts").delete().in("id", ids).is("submitted_at", null);
+      if (paused) remove = remove.lt("paused_at", before);
+      else if ("paused_at" in left[0]) remove = remove.is("paused_at", null);
+      const { data: gone, error: deleteError } = await remove.select("id");
+      if (deleteError) throw new Error(`Failed to delete unfinished tests: ${deleteError.message}`);
+      deleted += (gone ?? []).length;
+    }
+
+    if (rows.length < CLEAN_UP_AT_ONCE) return deleted;
+    lastId = rows[rows.length - 1].id;
+    await new Promise((resolve) => setTimeout(resolve, restMs));
+  }
+}
+
+/**
+ * Whether a test that was not found is really gone, so that the browser may
+ * drop its copy. Not when the API runs without its database, or with a key
+ * that row level security shows nothing to: every test then looks gone, and
+ * the question bank, which only the secret key can read, looks empty.
+ */
+export async function notFoundMeansGone(): Promise<boolean> {
+  if (!supabaseAdmin) return !env.isProduction;
+  const { data, error } = await supabaseAdmin.from("questions").select("id").limit(1);
+  return !error && (data ?? []).length > 0;
 }
 
 /**

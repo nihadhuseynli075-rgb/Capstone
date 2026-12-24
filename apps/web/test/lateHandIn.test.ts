@@ -50,6 +50,7 @@ const page = Object.assign(new EventTarget(), {
 const session = await import("../src/lib/examSession" as string);
 const { setSignedInUserId } = await import("../src/lib/studentKey" as string);
 const { handInTimeUp, handInTimeUpPapers } = await import("../src/lib/lateHandIn" as string);
+const { findHandIn, mustAskFirst } = await import("../src/lib/handedIn" as string);
 const { ApiError } = await import("../src/services/apiClient" as string);
 
 const MINUTE = 60_000;
@@ -242,5 +243,31 @@ describe("what the API can answer", () => {
     session.saveActiveTest(startedAgo("t1", 21));
     assert.deepEqual((await run(refusal("time-expired"))).reported, [["t1", "refused"]]);
     assert.deepEqual((await run()).sent, []);
+  });
+
+  test("the test is gone: said once, and dropped with its answers", async () => {
+    const gone = () => Promise.reject(new ApiError("Not found.", 404, undefined, "test-gone"));
+    session.saveActiveTest(startedAgo("t1", 21));
+    assert.deepEqual((await run(gone)).reported, [["t1", "gone"]]);
+    assert.deepEqual((await run()).sent, []);
+    assert.equal(page.localStorage.getItem("examPeak.paper.t1"), null);
+    assert.equal(await findHandIn(gone, { wanted: () => true, onMarking: () => undefined }), "gone");
+  });
+
+  test("a server that is broken or cannot be reached never counts as gone", async () => {
+    session.saveActiveTest(startedAgo("t1", 21));
+    for (const [status, code] of [[404, undefined], [404, "test-not-found"], [500, "test-gone"], [503, undefined], [0, undefined]]) {
+      const answer = () => Promise.reject(new ApiError("No.", status, undefined, code));
+      assert.equal(typeof (await run(answer)).reported[0][1], "object", String(status));
+      assert.equal(await findHandIn(answer, { wanted: () => true, onMarking: () => undefined }), "open");
+      assert.equal(session.loadActiveTest()?.answers.q1, "4");
+    }
+  });
+
+  test("a test is asked about before it is gone on with once it was sent in, or is old enough to be deleted", () => {
+    const DAYS = 24 * 60;
+    assert.equal(mustAskFirst(startedAgo("t1", 14 * DAYS)), false);
+    assert.equal(mustAskFirst(startedAgo("t1", 16 * DAYS)), true);
+    assert.equal(mustAskFirst(startedAgo("t1", 1, { handedInAt: Date.now() })), true);
   });
 });

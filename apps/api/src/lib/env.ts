@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import dotenv from "dotenv";
+import { unfinishedTestDays } from "../services/unfinishedTests";
 
 // The API runs with its own folder as the working directory, but .env lives at
 // the repository root next to .env.example. Point dotenv there explicitly, then
@@ -114,9 +115,14 @@ export const env = {
    * address. Behind a host's proxy every request arrives from the proxy, so
    * without this every student would share one allowance. It stays 0 unless
    * set, because trusting a proxy that is not there lets anyone choose their
-   * own address by sending X-Forwarded-For.
+   * own address by sending X-Forwarded-For. The right number is read from the
+   * log rather than guessed (see logProxyChain).
    */
-  trustProxyHops: Math.max(0, Math.trunc(Number(optional("TRUST_PROXY") ?? 0)) || 0)
+  trustProxyHops: Math.max(0, Math.trunc(Number(optional("TRUST_PROXY") ?? 0)) || 0),
+  /** Whether /health?proxy=<word> writes the proxies' addresses to the log (see services/proxyChain). Only while TRUST_PROXY is being found out. */
+  logProxyChain: optional("LOG_PROXY_CHAIN") === "1",
+  /** Days after which a test that was started and never handed in is deleted. 0 is never. */
+  unfinishedTestDays: unfinishedTestDays(optional("UNFINISHED_TEST_DAYS"))
 };
 
 export const writtenMarkingEnabled = Boolean(env.openaiApiKey || env.geminiApiKey);

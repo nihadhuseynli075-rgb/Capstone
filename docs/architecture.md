@@ -152,6 +152,14 @@ by itself, from any page, once there is a connection. The API cannot check that
 the answers were not changed after the time ran out, which is why such a test
 does not count. Tests handed in before 24 December 2026 are never late.
 
+**A test that is never handed in is deleted after 30 days.** Counted from its
+start, the end of its time or the moment it was paused, whichever is last
+(`isLeftUnfinished`), once a day by the API. A test that was handed in, its
+result, and the tests students write are never touched. `UNFINISHED_TEST_DAYS`
+changes the number (see the README). The answer about a test that is surely
+gone carries the code `test-gone`, and only that makes a browser drop its own
+copy: a server that is down, or runs without its database, never does.
+
 **Short-answer marking is deliberately dumb.** It ignores capitals and extra
 spaces, and nothing else. Anything cleverer starts marking wrong answers correct,
 which is worse than being strict.

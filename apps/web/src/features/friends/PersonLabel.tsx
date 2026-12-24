@@ -9,8 +9,10 @@ export function PersonLabel({ person, size = 40 }: { person: FriendPerson; size?
 
       <div className="friends-person-text">
         <strong className="friends-person-name">{person.fullName}</strong>
-        {/* Empty only for a profile edited by hand; there is nothing to print then. */}
-        {person.username && <span className="friends-person-handle">@{person.username}</span>}
+        {/* Empty only for a profile edited by hand; there is nothing to print then.
+            Nor when it is the name already: all that a student who is not a
+            friend is shown of the author of a test for everyone. */}
+        {person.username && person.fullName !== `@${person.username}` && <span className="friends-person-handle">@{person.username}</span>}
       </div>
     </div>
   );

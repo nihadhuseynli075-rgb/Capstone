@@ -30,7 +30,15 @@ import {
   takeResultsDue,
   type ActiveTest
 } from "../lib/examSession";
-import { STILL_MARKING_MAX_WAIT_MS, STILL_MARKING_RETRY_MS, findHandIn, isStillMarking, pauseSurelyStands } from "../lib/handedIn";
+import {
+  STILL_MARKING_MAX_WAIT_MS,
+  STILL_MARKING_RETRY_MS,
+  findHandIn,
+  isGone,
+  isStillMarking,
+  mustAskFirst,
+  pauseSurelyStands
+} from "../lib/handedIn";
 import { useLanguage } from "../lib/i18n";
 import { peekIdentity } from "../lib/studentKey";
 import { difficultyLabel, formatCount, paperTitle, testErrorText, topicLabel } from "../lib/testText";
@@ -44,7 +52,7 @@ const SEND_AGAIN_MS = 30_000;
 /**
  * Refusals that no amount of resending changes: out of time (only from an API
  * that still refuses late tests), or a paper that is not this student's (a 403)
- * or no longer exists (a 404, as after an API in memory mode restarts).
+ * or no longer exists (isGone; any other 404 can be a server that is broken).
  * Offering "try again" for these only strands the student on a paper they
  * cannot put down.
  *
@@ -59,7 +67,7 @@ const SEND_AGAIN_MS = 30_000;
 function isFinalRefusal(cause: unknown): boolean {
   if (!(cause instanceof ApiError)) return false;
   if (isAccountNotReady(cause)) return false;
-  return cause.code === "time-expired" || cause.status === 403 || cause.status === 404;
+  return cause.code === "time-expired" || cause.status === 403 || isGone(cause);
 }
 
 function statusOf(cause: unknown): number | null {
@@ -233,15 +241,16 @@ export function ExamPage() {
 
     // Sent in before this page was opened (a reload while it was being
     // marked): what became of it, before the student goes on with a paper
-    // that is already handed in.
-    if (stored.handedInAt === undefined) return;
+    // that is already handed in. An old one may be gone (see mustAskFirst).
+    if (!mustAskFirst(stored)) return;
     let wanted = true;
     void findHandIn(() => fetchAttempt(stored.test.id), {
       wanted: () => wanted && !submittedRef.current,
       onMarking: () => setStillMarking(true)
     }).then((found) => {
       if (found === "marked") showSavedResult(stored.test.id);
-      else if (found === "open") setStillMarking(false);
+      else if (found !== null) setStillMarking(false);
+      if (found === "gone") refuseForGood(stored.test.id, new ApiError("That test could not be found.", 404, undefined, "test-gone"));
     });
     return () => {
       wanted = false;
@@ -251,6 +260,16 @@ export function ExamPage() {
   // Says that the paper is open here, so that no other tab offers it.
   const testId = active?.test.id;
   useEffect(() => (testId === undefined ? undefined : holdPaper(testId)), [testId]);
+
+  /** Closes a paper that the server will never take, before it is handed in, and says why. */
+  function refuseForGood(attemptId: string, cause: unknown) {
+    submittedRef.current = true;
+    closedRef.current = true;
+    clearActiveTest(attemptId);
+    setActive((current) => (current ? { ...current, pausedAt: undefined } : current));
+    setDead(true);
+    setError({ cause, timeUp: false });
+  }
 
   /** On to the saved result of a paper that turns out to be marked already. */
   function showSavedResult(attemptId: string) {
@@ -330,12 +349,7 @@ export function ExamPage() {
       // run out: Pause is refused in the last moments of a paper that can
       // still be handed in.
       if (isFinalRefusal(cause) && code !== "time-expired" && !signInEndedRef.current) {
-        submittedRef.current = true;
-        closedRef.current = true;
-        clearActiveTest(active.test.id);
-        setActive((current) => (current ? { ...current, pausedAt: undefined } : current));
-        setDead(true);
-        setError({ cause, timeUp: false });
+        refuseForGood(active.test.id, cause);
         return;
       }
 
@@ -811,6 +825,8 @@ export function ExamPage() {
   const errorText =
     error === null
       ? null
+      : isGone(error.cause)
+      ? t("exam.gone")
       : error.timeUp
         ? statusOf(error.cause) === 0 && !error.noRoom
           ? t("exam.timeUpSafe")
@@ -897,6 +913,7 @@ export function ExamPage() {
         <section className="question-card exam-paused">
           <h2>{t("exam.pausedTitle")}</h2>
           <p>{t("exam.pausedBody")}</p>
+          <p className="field-hint">{t("exam.resumeDeleted")}</p>
           <button
             type="button"
             className="primary-button"

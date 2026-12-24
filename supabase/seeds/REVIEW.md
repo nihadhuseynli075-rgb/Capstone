@@ -9,7 +9,7 @@ hidden from students until the thing in the "What's missing" column is fixed.
 
 | Paper | Subject | Ready | Draft |
 | --- | --- | ---: | ---: |
-| 12 Apr (A) | English | 15 | 6 |
+| 12 Apr (A) | English | 14 | 7 |
 | 12 Apr (A) | Russian Language | 13 | 17 |
 | 12 Apr (A) | Maths | 20 | 0 |
 | 26 Apr (D) | English | 15 | 6 |
@@ -35,7 +35,7 @@ hidden from students until the thing in the "What's missing" column is fixed.
 
 | Paper | Q | Subject | Type | Status | What's missing / to check | Machine-translated? |
 | --- | ---: | --- | --- | --- | --- | --- |
-| 12 Apr (A) | 5 | English | multiple-choice | ready |  |  |
+| 12 Apr (A) | 5 | English | multiple-choice | draft | Needs the text of the announcement, which is not in the sheet: without it more than one of the options could be right. |  |
 | 12 Apr (A) | 6 | English | multiple-choice | ready |  |  |
 | 12 Apr (A) | 7 | English | multiple-choice | ready |  |  |
 | 12 Apr (A) | 8 | English | multiple-choice | draft | Needs the Komodo dragon reading passage, which is not in the sheet. |  |
