@@ -17,7 +17,8 @@ import {
   fetchAttempt,
   isNotYours,
   isScored,
-  subscribeToClaimedHistory
+  subscribeToClaimedHistory,
+  wasPastMarkingDayLimit
 } from "../services/testsApi";
 import { MathText } from "../components/MathText";
 import { PassageText, PromptText } from "../components/PromptText";
@@ -40,6 +41,8 @@ interface ResultView {
   attemptId: string;
   /** Whether a mistake can be explained by ChatGPT: only where the API has it set up. */
   aiExplain: boolean;
+  /** Written answers were left unmarked because everyone's total for the day was used up. */
+  markingDayLimit: boolean;
   subjectId: string | null;
   score: number;
   totalMarks: number;
@@ -192,6 +195,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
             setView({
               attemptId: attempt.attemptId,
               aiExplain: attempt.aiExplain ?? false,
+              markingDayLimit: wasPastMarkingDayLimit(attempt.attemptId),
               subjectId: attempt.settings.subjectId,
               score: attempt.score,
               totalMarks: attempt.totalMarks,
@@ -255,6 +259,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
     setView({
       attemptId: stored.attemptId,
       aiExplain: stored.aiExplain === true,
+      markingDayLimit: stored.markingDayLimit === true,
       subjectId: stored.subjectId ?? null,
       score: stored.score,
       totalMarks: stored.totalMarks,
@@ -401,7 +406,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
                   time: formatDuration(view.timeTakenSeconds, t),
                   mistakes: tn("count.mistakes", mistakeCount)
                 })
-              : t("results.notScoredNote")}
+              : t(view.markingDayLimit ? "results.notScoredDayNote" : "results.notScoredNote")}
           </p>
           {!scored && <p>{t("results.notScoredKept")}</p>}
           {view.late && (
@@ -551,7 +556,7 @@ export function ResultsPage({ attemptId }: { attemptId?: string }) {
               )}
 
               {review.counted === false && (
-                <p className="review-feedback unmarked">{t("results.unmarkedNote")}</p>
+                <p className="review-feedback unmarked">{t(view.markingDayLimit ? "results.unmarkedDayNote" : "results.unmarkedNote")}</p>
               )}
 
               {review.explanation.trim().length > 0 && (

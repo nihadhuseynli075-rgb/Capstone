@@ -102,6 +102,14 @@ export const env = {
    */
   aiDailyExplanations: positiveInteger(optional("AI_DAILY_EXPLANATIONS")) ?? 300,
   /**
+   * The most written answers sent to the AI marker in a day, for everyone
+   * together, counted in memory from when the API started. A thousand is more
+   * than thirty students at their full hourly allowance, so a normal day does
+   * not meet it.
+   * Only a whole number above zero counts.
+   */
+  aiDailyMarking: positiveInteger(optional("AI_DAILY_MARKING")) ?? 1000,
+  /**
    * Questions one student may have explained in a day (meeting with Nihad,
    * 29 Nov 2026: kept to one for now so the free AI allowance lasts). The
    * follow-ups on a question already explained do not count again; they are

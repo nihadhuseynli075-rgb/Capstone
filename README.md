@@ -310,9 +310,11 @@ is kept but shows as "not scored": it is left out of best results, the climb
 chart, comparisons and friends' figures rather than counted as 0%.
 
 Marking is paid per answer and needs no account, so it is limited: 30 written
-answers an hour per student and 300 per address (see Hosting). Answers over
-the limit are left unmarked, the same way as when the marker is down; the paper is
-still accepted. Two other things use the same AI, described next.
+answers an hour per student, 300 per address (see Hosting), and
+`AI_DAILY_MARKING` a day (1000 unless set) for everyone together. The counts are
+kept in memory, so they start again when the API restarts. Answers over
+a limit are left unmarked, the same way as when the marker is down; the paper is
+still accepted, and past the day's total the results page says so. Two other things use the same AI, described next.
 
 ## AI: explaining a mistake and writing questions
 

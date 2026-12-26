@@ -231,6 +231,19 @@ export interface HandedIn {
 }
 
 /**
+ * Papers handed in from this page whose written answers were left unmarked by
+ * everyone's total for the day. The API says so only in its answer to the
+ * hand-in, and one handed in away from the exam page (see TimeUpNotice) is
+ * opened as a saved result, which could then not say why. Forgotten on a
+ * reload, after which the page says only that the answers were not marked.
+ */
+const pastMarkingDayLimit = new Set<string>();
+
+export function wasPastMarkingDayLimit(attemptId: string): boolean {
+  return pastMarkingDayLimit.has(attemptId);
+}
+
+/**
  * Hands a paper in. A paper started as a guest belongs to the account once the
  * claim has moved it; until then it is still the guest key's, which happens to
  * a student who signs in in the middle of a test (or whose timer runs out) while
@@ -251,15 +264,16 @@ export function submitTest(
   answers: SubmittedAnswer[],
   timeTakenSeconds: number
 ): Promise<HandedIn> {
-  return asPaperOwner(async (studentKey, token) => ({
-    result: await apiRequest<TestResult>(`/api/tests/${attemptId}/submit`, {
+  return asPaperOwner(async (studentKey, token) => {
+    const result = await apiRequest<TestResult>(`/api/tests/${attemptId}/submit`, {
       method: "POST",
       body: { studentKey, answers, timeTakenSeconds },
       token,
       timeoutMs: AI_REQUEST_TIMEOUT_MS
-    }),
-    studentKey
-  }));
+    });
+    if (result.markingDayLimit) pastMarkingDayLimit.add(attemptId);
+    return { result, studentKey };
+  });
 }
 
 /**

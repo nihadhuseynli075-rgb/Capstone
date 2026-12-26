@@ -863,6 +863,12 @@ export interface TestResult {
   late?: true;
   topicBreakdown: TopicPerformance[];
   reviews: QuestionReview[];
+  /**
+   * Set when the written answers were left unmarked because the day's total
+   * for everyone was used up, so the page can say so. Only on the result of
+   * handing in: it is not stored with the attempt.
+   */
+  markingDayLimit?: true;
   comparison: AttemptComparison;
   /** The reading texts the questions were about. Absent from an API that predates it. */
   passages?: ReviewPassage[];

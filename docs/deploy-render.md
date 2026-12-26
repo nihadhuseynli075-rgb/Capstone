@@ -65,6 +65,7 @@ Why these, in case they look odd:
 | `OPENAI_API_KEY` | optional; ChatGPT: explains mistakes, writes draft questions and marks written answers. Takes precedence over Gemini |
 | `OPENAI_MODEL` | optional; blank is `gpt-6-luna` |
 | `AI_DAILY_EXPLANATIONS` | optional; the most explanations students can ask for in a day, 300 if blank |
+| `AI_DAILY_MARKING` | optional; the most written answers marked in a day for all students together, 1000 if blank. Past it tests are still handed in, with their written answers saved but not marked |
 | `AI_STUDENT_DAILY_EXPLANATIONS` | optional; how many different questions one student can have explained a day, 1 if blank |
 | `GEMINI_API_KEY` | optional; without `OPENAI_API_KEY`, Gemini does all the AI work: marks written answers, explains mistakes and writes draft questions. Without either, written questions are left out of tests and Explain with AI is off |
 | `SUPABASE_IMAGE_BUCKET` | optional, defaults to `question-images`. Migration 0015 sets the size and type limits on that bucket only; give one of another name the same limits in Supabase |

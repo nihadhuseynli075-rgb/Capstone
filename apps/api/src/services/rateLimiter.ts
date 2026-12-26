@@ -7,8 +7,8 @@
  * (see loginLimiter), every request counts here, not only failures, and an
  * address is let back in as soon as its oldest request leaves the window.
  *
- * The same limiter counts written answers sent to the AI marker, per student
- * and per address (see the submit route). One hand-in can carry several, so
+ * The same limiter counts written answers sent to the AI marker, per student,
+ * per address and for everyone in a day (see the submit route). One hand-in can carry several, so
  * a request can count as more than one.
  *
  * Kept in memory, so a restart forgets it, which is fine at this size. The

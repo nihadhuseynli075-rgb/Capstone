@@ -690,6 +690,12 @@ const en = {
   "results.feedbackNote": "An AI marked this answer and it can be wrong. If the mark looks wrong, report the question.",
   "results.unmarkedNote":
     "This answer could not be marked just now, so it is not counted in your score either way.",
+  // Instead of the one above, and of results.notScoredNote below, when the AI has marked
+  // as many written answers as it may in one day, for all students together.
+  "results.unmarkedDayNote":
+    "Your answer is saved, but the AI has reached its limit for marking written answers today. This answer is not marked and is not counted in your score either way.",
+  "results.notScoredDayNote":
+    "Your written answers are saved, but the AI has reached its limit for marking written answers today, so this test has no score.",
   // A test where none of the answers could be marked: shown under a dash where the score would be,
   // and in place of the score on the history page. The two sentences after it are two lines, each
   // short enough to sit beside the dash, as the summary does beside a score.
@@ -1531,6 +1537,10 @@ const ru: Dictionary = {
   "results.feedbackNote": "Этот ответ проверил ИИ, и он может ошибаться. Если оценка кажется неверной, сообщите о проблеме.",
   "results.unmarkedNote":
     "Этот ответ сейчас не удалось проверить, поэтому он никак не влияет на ваш результат.",
+  "results.unmarkedDayNote":
+    "Ваш ответ сохранён, но ИИ уже исчерпал лимит проверки письменных ответов на сегодня. Этот ответ не проверен и никак не влияет на ваш результат.",
+  "results.notScoredDayNote":
+    "Ваши письменные ответы сохранены, но ИИ уже исчерпал лимит проверки письменных ответов на сегодня, поэтому у этого теста нет оценки.",
   "results.notScored": "Без оценки",
   "results.notScoredNote": "Ваши письменные ответы сейчас не удалось проверить, поэтому у этого теста нет оценки.",
   "results.notScoredKept": "Он остаётся в истории, но не учитывается в вашем лучшем результате и в прогрессе.",
@@ -2357,6 +2367,10 @@ const az: Dictionary = {
   "results.feedbackNote": "Bu cavabı süni intellekt yoxlayıb və o, səhv edə bilər. Bal səhv görünürsə, problemi bildirin.",
   "results.unmarkedNote":
     "Bu cavabı hələlik yoxlamaq mümkün olmadı, ona görə nəticənizə heç bir təsiri yoxdur.",
+  "results.unmarkedDayNote":
+    "Cavabınız yadda saxlanılıb, amma süni intellekt bu gün üçün yazılı cavabları yoxlama limitinə çatıb. Bu cavab yoxlanılmayıb və nəticənizə heç bir təsiri yoxdur.",
+  "results.notScoredDayNote":
+    "Yazılı cavablarınız yadda saxlanılıb, amma süni intellekt bu gün üçün yazılı cavabları yoxlama limitinə çatıb, ona görə bu testin balı yoxdur.",
   "results.notScored": "Qiymətləndirilməyib",
   "results.notScoredNote": "Yazılı cavablarınızı hələlik yoxlamaq mümkün olmadı, ona görə bu testin balı yoxdur.",
   "results.notScoredKept": "Test tarixçənizdə qalır, amma ən yaxşı nəticənizə və irəliləyişinizə təsir etmir.",

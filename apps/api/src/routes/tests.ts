@@ -392,32 +392,44 @@ export const submissionsInFlight = new Set<string>();
  * student, and for one address.
  *
  * Handing a paper in needs no account, and every written answer with
- * something in it is one paid call to Gemini, so with no limit anyone could
+ * something in it is a paid call to the AI, so with no limit anyone could
  * run up the bill, or use up the key's quota for every other student, by
  * handing papers in over and over. Thirty answers is several written papers
  * an hour, more than anyone practising sits. A school computer room shares
  * one address, as it does for generating, so an address gets ten times that.
  *
- * Past either one the paper is still marked and saved, never refused: its
+ * A guest key can be made up at will and an address changed, so neither stops
+ * someone set on it. The day's total for everyone together (AI_DAILY_MARKING)
+ * does, for as long as the API keeps running: like the others it is kept in
+ * memory, so a restart starts it again. It counts answers sent, and one can be
+ * a few paid calls when a reply has to be asked for again. No place is given
+ * back when marking fails, unlike an explanation's: an earlier reply to the
+ * same answer may already have been charged, and that cannot be told here.
+ *
+ * Past any of them the paper is still marked and saved, never refused: its
  * written answers come back unmarked and are left out of the score, as when
- * the marker is down, and a paper of nothing else has no score at all.
+ * the marker is down, and a paper of nothing else has no score at all. Past
+ * the day's total the result says so (markingDayLimit).
  */
 const MARKING_WINDOW_MS = 60 * 60 * 1000;
 const markingPerStudent = createRateLimiter({ maxRequests: 30, windowMs: MARKING_WINDOW_MS });
 const markingPerAddress = createRateLimiter({ maxRequests: 300, windowMs: MARKING_WINDOW_MS });
+const markingPerDay = createRateLimiter({ maxRequests: env.aiDailyMarking, windowMs: 24 * 60 * 60 * 1000 });
 
 /**
- * Takes `count` answers' marking from both allowances, the student's first.
+ * Takes `count` answers' marking from every allowance, the student's first.
  * Returns the one that refused, or null when the marker may be called.
  *
  * The student's goes first so that a student over their own allowance is
- * refused before eating into the address's, which a whole room may share. If
- * the address's then refuses, the student's has been used for nothing, which
- * only happens when the address is at its limit anyway.
+ * refused before eating into the address's, which a whole room may share, and
+ * the day's, which everyone shares, goes last. If a later one then refuses,
+ * the earlier ones have been used for nothing, which only happens when the
+ * later one is at its limit anyway.
  */
-function takeMarking(studentKey: string, address: string, count: number): "student" | "address" | null {
+function takeMarking(studentKey: string, address: string, count: number): "student" | "address" | "day" | null {
   if (markingPerStudent.take(studentKey, count) > 0) return "student";
   if (markingPerAddress.take(address, count) > 0) return "address";
+  if (markingPerDay.take("everyone", count) > 0) return "day";
   return null;
 }
 
@@ -600,15 +612,16 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
     try {
       const answers = resolveAnswers(attempt.questions, parsed.data.answers);
 
-      // Each written answer with something in it is one paid call to the AI
-      // marker. Past the hour's allowance the marker is not called at all (a
-      // null client): those answers come back unmarked, as when it is down.
+      // Each written answer with something in it is a paid call to the AI
+      // marker. Past the hour's allowance, or everyone's for the day, the
+      // marker is not called at all (a null client): those answers come back
+      // unmarked, as when it is down.
       const toMark = writtenAnswersToMark(attempt.questions, answers);
       const refusedBy = toMark === 0 ? null : takeMarking(parsed.data.studentKey, addressOf(request), toMark);
 
       if (refusedBy) {
         console.warn(
-          `[marking] Hourly limit per ${refusedBy} reached: ${toMark} written answer(s) on attempt ${attempt.id} left unmarked.`
+          `[marking] ${refusedBy === "day" ? `The day's total of ${env.aiDailyMarking}` : `Hourly limit per ${refusedBy}`} reached: ${toMark} written answer(s) on attempt ${attempt.id} left unmarked.`
         );
       }
 
@@ -658,6 +671,7 @@ testsRouter.post("/:attemptId/submit", async (request, response, next) => {
         ...(late ? { timeTakenSeconds: limitSeconds, late } : { timeTakenSeconds }),
         topicBreakdown: marked.topicBreakdown,
         reviews: marked.reviews,
+        ...(refusedBy === "day" ? { markingDayLimit: true as const } : {}),
         comparison: compareToPrevious(
           {
             percentage: marked.percentage,
